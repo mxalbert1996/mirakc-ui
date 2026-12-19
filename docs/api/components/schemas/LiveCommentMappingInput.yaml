@@ -4,17 +4,24 @@ description:
   $ref: "./descriptions/LiveCommentMappingInput.md"
 required:
   - channel
+  - source
+  - channelId
 properties:
   channel:
     type: string
-    description: 対象チャンネルの Mirakurun channel (MirakurunChannel.channel)。
+    description: 対象チャンネルの Mirakurun channel (MirakurunChannel.channel)。前後の空白は取り除き、空にはできない。
     example: "27"
-  assignments:
-    type: array
-    items:
-      $ref: ./LiveCommentAssignment.yaml
-    default: []
-    description: 取得元ごとの実況チャンネル ID の割り当て。1 つのチャンネルに複数の取得元・ID を割り当ててよい。空配列または未指定は割り当て無しを表す。
+  source:
+    type: string
+    enum:
+      - nicolive
+      - nx-jikkyo
+    description: コメントの取得元。
+    example: nx-jikkyo
+  channelId:
+    type: string
+    description: 取得元のチャンネル ID。nicolive は `ch` 始まり、nx-jikkyo は `jk` 始まり。前後の空白は取り除き、取得元ごとの形式に合わない値は受け付けない。
+    example: jk1
   enabled:
     type: boolean
     default: true

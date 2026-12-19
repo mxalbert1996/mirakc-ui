@@ -6,14 +6,14 @@ info:
     $ref: ./README.md
 servers:
   - url: /api
-    description: mirakc-ui のアプリサーバ (Hono) が提供する内部 API。
+    description: mirakc-ui のアプリサーバ (Go) が提供する内部 API。
 tags:
   - name: auth
     description: ストリーム視聴用のワンタイムチケットの発行。
   - name: keyword-rules
     description: キーワード自動録画ルールの管理。
   - name: notification-settings
-    description: ntfy/Discord への録画イベント通知の設定。
+    description: Discord への録画イベント通知の設定。
   - name: live-comment-settings
     description: 実況コメントの取得元ごとのチャンネル割り当ての設定。
   - name: comments
@@ -37,8 +37,6 @@ paths:
     $ref: ./paths/notification-settings.yaml
   /notification-settings/test/discord:
     $ref: ./paths/notification-settings.test.discord.yaml
-  /notification-settings/test/ntfy:
-    $ref: ./paths/notification-settings.test.ntfy.yaml
   /transcode/services/{id}:
     $ref: ./paths/transcode.services.{id}.yaml
 components:
@@ -49,21 +47,17 @@ components:
       $ref: ./components/schemas/KeywordRule.yaml
     KeywordRuleInput:
       $ref: ./components/schemas/KeywordRuleInput.yaml
-    LiveCommentAssignment:
-      $ref: ./components/schemas/LiveCommentAssignment.yaml
     LiveCommentMapping:
       $ref: ./components/schemas/LiveCommentMapping.yaml
     LiveCommentMappingInput:
       $ref: ./components/schemas/LiveCommentMappingInput.yaml
     NotificationSettings:
       $ref: ./components/schemas/NotificationSettings.yaml
-    NotificationSettingsView:
-      $ref: ./components/schemas/NotificationSettingsView.yaml
     NotificationTestDiscordRequest:
       $ref: ./components/schemas/NotificationTestDiscordRequest.yaml
-    NotificationTestNtfyRequest:
-      $ref: ./components/schemas/NotificationTestNtfyRequest.yaml
     NotificationTestResponse:
       $ref: ./components/schemas/NotificationTestResponse.yaml
+    RequestPutNotificationSettings:
+      $ref: ./components/schemas/RequestPutNotificationSettings.yaml
     ResponseError:
       $ref: ./components/schemas/ResponseError.yaml

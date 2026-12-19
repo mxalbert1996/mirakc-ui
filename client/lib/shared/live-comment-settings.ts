@@ -1,30 +1,44 @@
 /**
- * Live-comment mapping settings: the source list and per-source channel ID
- * format checks.
+ * 実況連携設定 (チャンネル → 取得元の実況チャンネル ID 割り当て) の型と検証。
+ * ランタイム固有の API に依存しない純粋モジュールで、server (API・各コメントソースの解決) と
+ * client (設定フォームの検証・候補表示) の両方から runtime import される
+ * (client/lib/shared/keyword-rules.ts と同じ共有パターン)。永続化は
+ * server-go/internal/store が担う。
  *
- * Client-side contract module. The Go server (server-go/internal/settings)
- * implements the same contract from the same docs/api OpenAPI; drift is
- * caught by the CI schema regen and the Go tests. Persistence and request
- * validation are server-side concerns — this module keeps what the mapping
- * form uses: the assignable sources and the channel ID format check per
- * source.
+ * 型は schemas/live-comment-settings.ts の valibot スキーマを単一ソースとする。
+ * 入力の検証 (型・必須・enum・channel の非空・取得元ごとのチャンネル ID 形式) は
+ * 入力スキーマが担う。(channel, source) の重複は検査しない。同じ組を複数
+ * エントリに登録でき、どれを使うかはコメント解決側 (server-go/internal/app の resolveChannelID) が決める。
  *
  * 取得元 (source) ごとに ID 形式が違う:
  *   - nicolive  : ニコ生チャンネル ID "ch2646436" (watch URL 末尾)
  *   - nx-jikkyo : 実況チャンネル番号 "jk1"
  */
+import * as v from "valibot";
+import {
+  isValidChannelId,
+  LIVE_COMMENT_SOURCE_IDS,
+  type LiveCommentSourceId,
+  liveCommentMappingInputSchema,
+  liveCommentMappingSchema,
+  storedLiveCommentMappingSchema,
+} from "./schemas/live-comment-settings.ts";
 
-/** 設定で割り当てを持つ取得元 (表示順)。 */
-export const LIVE_COMMENT_SOURCE_IDS = ["nicolive", "nx-jikkyo"] as const;
+export { isValidChannelId, LIVE_COMMENT_SOURCE_IDS };
+export type { LiveCommentSourceId };
 
-export type LiveCommentSourceId = (typeof LIVE_COMMENT_SOURCE_IDS)[number];
+/** 1 件の割り当て: チャンネル + 取得元 + 実況チャンネル ID (id / createdAt を含む保存形)。 */
+export type LiveCommentMapping = v.InferOutput<typeof liveCommentMappingSchema>;
 
-/** 取得元ごとのチャンネル ID 形式。 */
-const ID_PATTERN: Record<LiveCommentSourceId, RegExp> = {
-  nicolive: /^ch\d+$/,
-  "nx-jikkyo": /^jk\d+$/,
-};
+/** 割り当ての登録・更新入力 (id / createdAt を除く)。 */
+export type LiveCommentMappingInput = v.InferOutput<typeof liveCommentMappingInputSchema>;
 
-export function isValidChannelId(source: LiveCommentSourceId, value: string): boolean {
-  return ID_PATTERN[source].test(value);
+/**
+ * KV から読み戻した値が LiveCommentMapping か。型の単一ソースである valibot
+ * スキーマで検証する (id の uuid も担保される)。読み戻しは寛容で、未知キーを許す。
+ * channel の非空・ID 形式・重複は入力スキーマの責務で、
+ * ここでは見ない。
+ */
+export function isLiveCommentMapping(value: unknown): value is LiveCommentMapping {
+  return v.is(storedLiveCommentMappingSchema, value);
 }

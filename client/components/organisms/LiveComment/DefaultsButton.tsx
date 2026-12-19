@@ -1,5 +1,6 @@
 import { useState } from "react";
-import Icon from "../../atoms/Icon.tsx";
+import Button from "../../atoms/Button.tsx";
+import Select from "../../atoms/Select.tsx";
 import { t } from "../../../locales/i18n.ts";
 import styles from "./DefaultsButton.module.css";
 
@@ -13,70 +14,72 @@ type Props = {
   /** 登録処理中。操作を無効にする。 */
   busy?: boolean;
 
+  /** 枠を開く前に呼ぶ。false を返すと開かない (理由の通知は呼び出し側が出す)。 */
+  onBeforeOpen?: () => boolean;
+
   /** 選択中の地域でデフォルトを一括登録する。 */
   onApply: (regionId: string) => void;
 };
 
 /**
- * デフォルト設定の一括登録コントロール。地域を select で選び、ボタン押下で
- * インライン確認 (現状の設定が上書きされる旨) を経て onApply を発火する。
- * 既存チャンネルは上書き、新規は追加、mirakc に無い channel は無視する
- * (振り分けは呼び出し側 = route の planDefaultApply が行う)。
+ * 地域の既定値の一括追加。開くボタンを押すと、地域の選択と「追加」「キャンセル」が出る。
+ * 既存の設定は残し、既定値は追加で登録する。mirakc に無い channel は無視する
+ * (振り分けは呼び出し側 = route の planDefaultApply が行う)。結果の通知は呼び出し側が出す。
  */
 export default function DefaultsButton(props: Props) {
   const [regionId, setRegionId] = useState(props.regions[0]?.id ?? "");
-  const [confirming, setConfirming] = useState(false);
+  const [open, setOpen] = useState(false);
 
   if (props.regions.length === 0) {
     return null;
   }
 
-  if (confirming) {
+  if (!open) {
     return (
-      <div className={styles.confirm}>
-        <span className={styles.confirmText}>{t("liveComment.defaults.confirm")}</span>
-        <button
-          type="button"
-          className={styles.apply}
-          disabled={props.busy}
-          onClick={() => {
-            props.onApply(regionId);
-            setConfirming(false);
-          }}
-        >
-          {t("liveComment.defaults.apply")}
-        </button>
-        <button type="button" className={styles.cancel} onClick={() => setConfirming(false)}>
-          {t("liveComment.defaults.cancel")}
-        </button>
-      </div>
+      <Button
+        variant="quiet"
+        disabled={props.busy}
+        onClick={() => {
+          if (props.onBeforeOpen?.() === false) {
+            return;
+          }
+          setOpen(true);
+        }}
+      >
+        {t("liveComment.defaults.button")}
+      </Button>
     );
   }
 
   return (
-    <div className={styles.bar}>
-      <select
-        className={styles.select}
-        value={regionId}
-        disabled={props.busy}
-        aria-label={t("liveComment.defaults.regionLabel")}
-        onChange={(e) => setRegionId(e.target.value)}
-      >
-        {props.regions.map((region) => (
-          <option key={region.id} value={region.id}>
-            {region.label}
-          </option>
-        ))}
-      </select>
-      <button
-        type="button"
-        className={styles.button}
-        disabled={props.busy}
-        onClick={() => setConfirming(true)}
-      >
-        <Icon size={16}>download</Icon>
-        {t("liveComment.defaults.button")}
-      </button>
+    <div className={styles.panel}>
+      <p className={styles.note}>{t("liveComment.defaults.confirm")}</p>
+      <div className={styles.bar}>
+        <Select
+          className={styles.select}
+          value={regionId}
+          disabled={props.busy}
+          aria-label={t("liveComment.defaults.regionLabel")}
+          onChange={(e) => setRegionId(e.target.value)}
+        >
+          {props.regions.map((region) => (
+            <option key={region.id} value={region.id}>
+              {region.label}
+            </option>
+          ))}
+        </Select>
+        <Button
+          variant="primary"
+          disabled={props.busy}
+          onClick={() => {
+            props.onApply(regionId);
+            setOpen(false);
+          }}
+        >
+          {t("liveComment.defaults.apply")}
+        </Button>
+        <Button onClick={() => setOpen(false)}>{t("liveComment.defaults.cancel")}</Button>
+      </div>
     </div>
   );
 }

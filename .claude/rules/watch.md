@@ -6,7 +6,7 @@
 
 ## トランスコード API
 
-`server-go/internal/transcode` の `NewHandler`（`/api/transcode/services/{id}`）。パイプラインは mirakc のサービスストリーム → `tsreadex`（字幕・音声整形）→ `ffmpeg`（H.264 / AAC に再エンコード）→ MPEG-TS をチャンク応答。client 切断・子プロセス異常終了・上流切断の各経路から冪等な cleanup（SIGTERM → 3 秒後 SIGKILL）を発火する。
+`server-go/internal/transcode` の `NewHandler`（`/api/transcode/services/{id}`）。パイプラインは mirakc のサービスストリーム → `tsreadex`（字幕・音声整形）→ `ffmpeg`（H.264 または `codec=hevc` 時の HEVC / AAC に再エンコード）→ MPEG-TS をチャンク応答。client 切断・子プロセス異常終了・上流切断の各経路から冪等な cleanup（SIGTERM → 3 秒後 SIGKILL）を発火する。`HEAD` は mirakc への接続や配信パイプラインを起動せず、エンコーダーのプローブ後に 200 ヘッダーのみ返す（`MIRAKC_URL` 未設定/不正、サービス id 不正、利用可能なエンコーダー無しは GET と同じ status）。
 
 ## 再生
 
@@ -24,7 +24,7 @@ tsreadex / ffmpeg の stderr は slog が `[tsreadex]` / `[ffmpeg]` プレフィ
 ## URL 状態管理
 
 - `serviceId` はパスパラメータ（`/watch/$serviceId`）
-- `audioTrack` / `quality` / `caption` は `validateSearch` による型付きクエリパラメータ
+- `audioTrack` / `quality` / `caption` は `validateSearch` による型付きクエリパラメータ。HEVC 対応ブラウザではブラウザ内設定（既定オン、`localStorage` キー `mirakc-ui:hevc`）に応じて `/api/transcode` URL に `codec=hevc` を付ける（`client/lib/hevc-preference.ts`、設定画面 `/settings` の再生節）
 - 画質プリセット（`Quality` 型 / `qualities` / `defaultQuality` / `normalizeQuality`）は `client/lib/shared/quality.ts` が client 側の単一ソース。server 側は `server-go/internal/transcode` が同じ値を Go として持つ（ドリフトは spec と実装テストで検出）。ffmpeg の scale / bitrate 対応は `qualitySettings`
 - サービス選択が「リスト操作由来」か「直リンク」かは history state（`selected`）で区別し、Player の autoplay unmute 判定に使う（`HistoryState` を `client/main.tsx` の `declare module` で拡張）
 

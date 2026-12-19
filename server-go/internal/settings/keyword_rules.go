@@ -3,6 +3,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -75,7 +76,7 @@ func ParseKeywordRuleInput(raw []byte) (KeywordRuleInput, error) {
 
 	keyword := strings.TrimSpace(obj.values["keyword"].(string))
 	if keyword == "" {
-		return KeywordRuleInput{}, errors.New("keyword must be a non-empty string")
+		return KeywordRuleInput{}, errors.New("keyword: must be a non-empty string")
 	}
 
 	from, err := parseRuleTime(obj, "from")
@@ -87,7 +88,7 @@ func ParseKeywordRuleInput(raw []byte) (KeywordRuleInput, error) {
 		return KeywordRuleInput{}, err
 	}
 	if from != nil && to != nil && from.After(*to) {
-		return KeywordRuleInput{}, errors.New("from must not be after to")
+		return KeywordRuleInput{}, errors.New("to: must not be before from")
 	}
 
 	return KeywordRuleInput{
@@ -110,15 +111,54 @@ func parseRuleTime(obj *orderedObject, key string) (*time.Time, error) {
 	}
 	t, ok := parseRFC3339Instant(v.(string))
 	if !ok {
-		return nil, fmt.Errorf("%s must be an RFC 3339 date-time", key)
+		return nil, fmt.Errorf("%s: must be an RFC 3339 date-time", key)
 	}
 	return &t, nil
 }
 
-// IsKeywordRule reports whether a stored value satisfies the KeywordRule
-// schema. Read-backs are lenient: unknown keys are tolerated (values passed
-// may be raw JSON bytes or an already-decoded value).
-func IsKeywordRule(value any) bool {
+// NormalizeKeywordRuleValue applies the legacy serviceIds fallback: the old
+// field is dropped and a missing channels becomes [] (= all channels).
+func NormalizeKeywordRuleValue(value any) (any, bool) {
+	v, ok := coerceStoredValue(value)
+	if !ok {
+		return nil, false
+	}
+	obj, ok := v.(*orderedObject)
+	if !ok {
+		return nil, false
+	}
+	normalized := make(map[string]any, len(obj.values)+1)
+	for _, key := range obj.keys {
+		if key == "serviceIds" {
+			continue
+		}
+		normalized[key] = obj.values[key]
+	}
+	if _, hasChannels := normalized["channels"]; !hasChannels {
+		normalized["channels"] = []any{}
+	}
+	return normalized, true
+}
+
+// NormalizeKeywordRuleJSON normalizes a stored keyword-rule record and drops
+// records that do not satisfy the current schema.
+func NormalizeKeywordRuleJSON(raw json.RawMessage) (json.RawMessage, bool) {
+	value, err := decodeJSONValue(raw)
+	if err != nil {
+		return nil, false
+	}
+	normalized, ok := NormalizeKeywordRuleValue(value)
+	if !ok || !isKeywordRuleDecoded(normalized) {
+		return nil, false
+	}
+	out, err := json.Marshal(normalized)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func isKeywordRuleDecoded(value any) bool {
 	v, ok := coerceStoredValue(value)
 	if !ok {
 		return false
@@ -126,6 +166,16 @@ func IsKeywordRule(value any) bool {
 	var errs []validationError
 	validateSchemaValue(v, relaxClosed(keywordRuleSchema), "#", &errs)
 	return len(errs) == 0
+}
+
+// IsKeywordRule reports whether a stored value satisfies the KeywordRule
+// schema after legacy normalization. Read-backs tolerate unknown keys.
+func IsKeywordRule(value any) bool {
+	normalized, ok := NormalizeKeywordRuleValue(value)
+	if !ok {
+		return false
+	}
+	return isKeywordRuleDecoded(normalized)
 }
 
 // KeywordRuleMatch is the subset of a keyword rule used for matching; it fits

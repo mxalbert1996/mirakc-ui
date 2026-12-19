@@ -1,0 +1,62 @@
+import { useMemo } from "react";
+import type { components } from "../../../lib/api/schema.d.ts";
+import { formatHm, programProgress } from "../../../lib/datetime.ts";
+import { extractProgramMarks } from "../../../lib/program-status.ts";
+import { t } from "../../../locales/i18n.ts";
+import ChannelBadge from "../../atoms/ChannelBadge.tsx";
+import ProgramMarks from "../../atoms/ProgramMarks.tsx";
+import ProgressBar from "../../atoms/ProgressBar.tsx";
+import styles from "./NowPlaying.module.css";
+
+type Service = components["schemas"]["MirakurunService"];
+type Program = components["schemas"]["MirakurunProgram"];
+
+type Props = {
+  /** 視聴中の局。印と局名に使う。 */
+  service: Service;
+
+  /** 放送中の番組。番組情報が無い局では渡さず、「番組情報なし」を出す。 */
+  program?: Program;
+
+  /** 現在時刻 (epoch ms)。進み具合の計算に使う。 */
+  now: number;
+};
+
+/** 視聴画面でプレイヤーの下に置く、放送中の番組の枠。 */
+export default function NowPlaying({ service, program, now }: Props) {
+  // program.name からステータス記号 ([字] 等) を抽出し、表示名から除去する。
+  const { name, marks } = useMemo(() => extractProgramMarks(program?.name), [program?.name]);
+
+  if (!program) {
+    return (
+      <div className={styles.box}>
+        <div className={styles.head}>
+          <ChannelBadge service={service} size="md" />
+          <span className={styles.caption}>{service.name}</span>
+        </div>
+        <p className={styles.empty}>{t("watch.noProgram")}</p>
+      </div>
+    );
+  }
+
+  const progress = programProgress(program, now);
+
+  return (
+    <div className={styles.box}>
+      <div className={styles.head}>
+        <ChannelBadge service={service} size="md" />
+        <span className={styles.caption}>
+          {service.name}
+          {"　"}
+          <span className={styles.time}>
+            {formatHm(program.startAt)}–{formatHm(program.startAt + program.duration)}
+          </span>
+        </span>
+      </div>
+      <h2 className={styles.title}>{name}</h2>
+      <ProgramMarks marks={marks} variant="title" />
+      <ProgressBar value={progress} />
+      {program.description && <p className={styles.description}>{program.description}</p>}
+    </div>
+  );
+}

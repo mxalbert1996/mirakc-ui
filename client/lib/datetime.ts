@@ -36,10 +36,6 @@ function hm(z: Temporal.ZonedDateTime): string {
 function md(z: Temporal.ZonedDateTime): string {
   return `${z.month}/${z.day}`;
 }
-function wdIndex(z: Temporal.ZonedDateTime): number {
-  // Temporal の dayOfWeek は 1(月)〜7(日)。% 7 で 日=0..土=6 に直す。
-  return z.dayOfWeek % 7;
-}
 
 // ---- epoch ms 入力（番組時刻など「瞬間」） ----
 
@@ -63,12 +59,6 @@ export function formatMd(epochMs: number): string {
   return md(zonedFromEpochMs(epochMs));
 }
 
-/** "M/d H:mm"。 */
-export function formatMdHm(epochMs: number): string {
-  const z = zonedFromEpochMs(epochMs);
-  return `${md(z)} ${hm(z)}`;
-}
-
 /** "yyyyMMddHHmmss"（録画ファイル名などの連結タイムスタンプ）。 */
 export function formatYmdHms(epochMs: number): string {
   const z = zonedFromEpochMs(epochMs);
@@ -78,6 +68,32 @@ export function formatYmdHms(epochMs: number): string {
 /** ロケールに応じた曜日の短縮名。 */
 export function formatWeekday(epochMs: number): string {
   return weekdayShortName(zonedFromEpochMs(epochMs));
+}
+
+/** ロケールに応じた「月日(曜日)」。ja-JP では "12月14日(月)"。 */
+export function formatMonthDayWeekday(epochMs: number): string {
+  return zonedFromEpochMs(epochMs).toLocaleString(locale, {
+    month: "long",
+    day: "numeric",
+    weekday: "short",
+  });
+}
+
+/**
+ * 開始から終了までの範囲。nowMs と同じ日 (ローカルタイムゾーン) なら "{todayLabel} H:mm – H:mm"、
+ * それ以外は "M/d(曜) H:mm – H:mm"。24 時を超える表記は使わず、終了も実時刻で出す。
+ */
+export function formatDayTimeRange(
+  startMs: number,
+  endMs: number,
+  nowMs: number,
+  todayLabel: string,
+): string {
+  const start = zonedFromEpochMs(startMs);
+  const day = isSameZonedDay(start, zonedFromEpochMs(nowMs))
+    ? todayLabel
+    : `${md(start)}(${weekdayShortName(start)})`;
+  return `${day} ${hm(start)} – ${formatHm(endMs)}`;
 }
 
 /** その時刻が属する「時」の先頭（分以下を 0 にした）epoch ms。 */
@@ -91,6 +107,17 @@ export function startOfHourEpochMs(epochMs: number): number {
   }).epochMilliseconds;
 }
 
+/** 番組の進み具合 (0..1)。長さが 0 以下・非有限なら 0、範囲の外は 0 と 1 に収める。 */
+export function programProgress(
+  program: { startAt: number; duration: number },
+  now: number,
+): number {
+  if (!Number.isFinite(program.duration) || program.duration <= 0) {
+    return 0;
+  }
+  return Math.min(1, Math.max(0, (now - program.startAt) / program.duration));
+}
+
 // ---- ZonedDateTime 入力（日付ピッカー: TZ を保持したまま日単位で扱う） ----
 
 /** 現在時刻のローカル ZonedDateTime。 */
@@ -101,11 +128,6 @@ export function nowZoned(): Temporal.ZonedDateTime {
 /** ZonedDateTime を "M/d" で整形する。 */
 export function formatMdZoned(z: Temporal.ZonedDateTime): string {
   return md(z);
-}
-
-/** ZonedDateTime の曜日インデックス（日=0 .. 土=6）。色分け（日=赤/土=青）に使う。 */
-export function weekdayIndexZoned(z: Temporal.ZonedDateTime): number {
-  return wdIndex(z);
 }
 
 /** ZonedDateTime のロケールに応じた曜日の短縮名。 */

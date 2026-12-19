@@ -6,13 +6,12 @@ const meta = {
   component: DiscordCard,
   args: {
     webhookUrl: "https://discord.com/api/webhooks/123456789012345678/abcdef",
-    webhookUrlSet: false,
-    webhookUrlClearPending: false,
     testEnabled: true,
     testing: false,
+    saveEnabled: false,
     onChangeWebhookUrl: () => {},
-    onToggleWebhookClear: () => {},
     onTest: () => {},
+    onSave: () => {},
   },
 } satisfies Meta<typeof DiscordCard>;
 
@@ -43,3 +42,6 @@ export const RequiredUrl: Story = {
 
 /** テスト送信中。 */
 export const Testing: Story = { args: { testing: true } };
+
+/** 下書きが保存済みと違い、「保存」が押せる。 */
+export const Savable: Story = { args: { saveEnabled: true } };

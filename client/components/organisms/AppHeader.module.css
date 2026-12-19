@@ -1,0 +1,183 @@
+@import url("../../assets/styles/media.css");
+
+.header {
+  position: relative;
+  z-index: var(--z-index-toolbar);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  height: var(--header-height);
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+
+  @media (--mobile) {
+    gap: var(--space-1);
+    padding: 0 var(--space-1) 0 var(--space-4);
+  }
+}
+
+/* モバイルだけ見える。PC・タブレットは nav が入口になるので、見た目だけ隠して h1 は残す。 */
+.title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  font-size: var(--font-size-subheading);
+  font-weight: 700;
+  white-space: nowrap;
+
+  @media (--mobile) {
+    position: static;
+    flex: 1;
+    width: auto;
+    height: auto;
+    min-width: 0;
+    clip-path: none;
+    text-overflow: ellipsis;
+  }
+}
+
+/* 検索のページのモバイル。画面の名前は見た目だけ隠し、戻るリンクと検索欄に幅を譲る。 */
+.titleHidden {
+  @media (--mobile) {
+    position: absolute;
+    flex: none;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+/* 右の検索と設定のボタンを右端へ押しやる。 */
+.nav {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  align-items: stretch;
+
+  @media (--mobile) {
+    display: none;
+  }
+}
+
+.item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-dim);
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    color var(--duration-fast),
+    border-color var(--duration-fast);
+
+  &:hover {
+    color: var(--color-text);
+  }
+
+  &[aria-current="page"] {
+    border-bottom-color: var(--color-accent);
+    color: var(--color-text);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+/* 検索のページへのリンク。PC・タブレットは検索欄の形、モバイルはアイコンだけ (設定と同じ寸法)。 */
+.searchLink {
+  display: flex;
+  flex: 0 1 28rem;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-2);
+  background-color: var(--color-surface-2);
+  color: var(--color-text-dim);
+  font-size: var(--font-size-body);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    border-color var(--duration-fast),
+    color var(--duration-fast);
+
+  &:hover {
+    border-color: var(--color-accent);
+    color: var(--color-text);
+  }
+
+  @media (--mobile) {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: var(--control-height);
+    padding: 0;
+    border-color: transparent;
+    background-color: transparent;
+
+    &:hover {
+      border-color: transparent;
+      background-color: var(--color-surface-2);
+    }
+
+    & svg {
+      width: 2rem;
+      height: 2rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+.searchLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  @media (--mobile) {
+    display: none;
+  }
+}
+
+/* 検索のページのモバイルだけ見える、番組表へ戻るリンク。 */
+.back {
+  display: none;
+  flex: none;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--radius-2);
+  color: var(--color-text-dim);
+
+  &:hover {
+    background-color: var(--color-surface-2);
+  }
+
+  @media (--mobile) {
+    display: inline-grid;
+  }
+}
+
+/*
+ * IconButton の plain の見た目に、選択中の見た目だけを足す。hover 付きの規則の `:not(:disabled)` は、
+ * IconButton の `.button:hover:not(:disabled)` より詳細度を上げ、hover 中も選択中の色を保つためのもの。
+ */
+.settings {
+  &[aria-current="page"],
+  &[aria-current="page"]:hover:not(:disabled) {
+    background-color: var(--color-accent-soft);
+    color: var(--color-accent-ink);
+  }
+}

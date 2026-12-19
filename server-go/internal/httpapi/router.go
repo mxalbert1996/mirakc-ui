@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/mxalbert1996/mirakc-ui/server-go/internal/settings"
@@ -35,12 +36,10 @@ type Deps struct {
 	Transcode http.Handler
 }
 
-// testNotification is the ntfy/Discord test-send payload
-// (server/locales/ja-JP/notification.ts "test").
+// testNotification is the Discord test-send payload.
 var testNotification = settings.Notification{
 	Title:   "テスト通知",
 	Message: "mirakc-ui からのテスト通知です。",
-	Tags:    []string{"bell"},
 }
 
 var okBody = struct {
@@ -59,6 +58,7 @@ func NewRouter(d Deps) *http.ServeMux {
 		base:      "/api/keyword-rules",
 		col:       store.ColKeywordRules,
 		parse:     settings.ParseKeywordRuleInput,
+		normalize: settings.NormalizeKeywordRuleJSON,
 		notFound:  "rule not found",
 		onChanged: d.KeywordRulesOnChanged,
 	})
@@ -66,6 +66,7 @@ func NewRouter(d Deps) *http.ServeMux {
 		base:     "/api/live-comment-settings",
 		col:      store.ColLiveComment,
 		parse:    settings.ParseLiveCommentMappingInput,
+		valid:    settings.IsLiveCommentMapping,
 		notFound: "mapping not found",
 	})
 
@@ -93,6 +94,8 @@ type crudSpec[I any] struct {
 	base      string
 	col       string
 	parse     func([]byte) (I, error)
+	valid     func(any) bool
+	normalize func(json.RawMessage) (json.RawMessage, bool)
 	notFound  string
 	onChanged func()
 }
@@ -108,12 +111,27 @@ func mountCRUD[I any](mux *http.ServeMux, d Deps, spec crudSpec[I]) {
 		}
 		records := make([]json.RawMessage, 0, len(list))
 		for _, rec := range list {
+			if spec.normalize != nil {
+				normalized, ok := spec.normalize(rec.Data)
+				if !ok {
+					continue
+				}
+				records = append(records, normalized)
+				continue
+			}
+			if spec.valid != nil && !spec.valid(rec.Data) {
+				continue
+			}
 			records = append(records, rec.Data)
 		}
 		writeJSON(w, http.StatusOK, records)
 	})
 	mux.HandleFunc("POST "+spec.base, func(w http.ResponseWriter, r *http.Request) {
-		input, err := spec.parse(readBody(r))
+		raw, ok := readJSONBody(w, r)
+		if !ok {
+			return
+		}
+		input, err := spec.parse(raw)
 		if err != nil {
 			badRequest(w, err)
 			return
@@ -129,7 +147,11 @@ func mountCRUD[I any](mux *http.ServeMux, d Deps, spec crudSpec[I]) {
 		writeJSON(w, http.StatusCreated, rec.Data)
 	})
 	mux.HandleFunc("PUT "+spec.base+"/{id}", func(w http.ResponseWriter, r *http.Request) {
-		input, err := spec.parse(readBody(r))
+		raw, ok := readJSONBody(w, r)
+		if !ok {
+			return
+		}
+		input, err := spec.parse(raw)
 		if err != nil {
 			badRequest(w, err)
 			return
@@ -181,63 +203,34 @@ func mountNotificationSettings(mux *http.ServeMux, d Deps) {
 			internalError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, settings.ToNotificationSettingsView(current))
+		writeJSON(w, http.StatusOK, current)
 	})
 
 	mux.HandleFunc("PUT /api/notification-settings", func(w http.ResponseWriter, r *http.Request) {
-		draft, err := settings.ParseNotificationSettingsInput(readBody(r))
+		raw, ok := readJSONBody(w, r)
+		if !ok {
+			return
+		}
+		input, err := settings.ParseNotificationSettingsInput(raw)
 		if err != nil {
 			badRequest(w, err)
 			return
 		}
-		current, err := load()
-		if err != nil {
+		if err := d.Store.SetSingleton(store.ColNotification, mustMarshal(input)); err != nil {
 			internalError(w, err)
 			return
 		}
-		merged, err := settings.MergeNotificationSettings(current, draft)
-		if err != nil {
-			badRequest(w, err)
-			return
-		}
-		if err := d.Store.SetSingleton(store.ColNotification, mustMarshal(merged)); err != nil {
-			internalError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, settings.ToNotificationSettingsView(merged))
-	})
-
-	mux.HandleFunc("POST /api/notification-settings/test/ntfy", func(w http.ResponseWriter, r *http.Request) {
-		// Loose decode like the Deno route: non-string fields become "".
-		body, err := bodyAsMap(readBody(r))
-		if err != nil {
-			badRequest(w, err)
-			return
-		}
-		target := settings.NtfyTarget{
-			URL:   trimStringField(body, "url"),
-			Token: trimStringField(body, "token"),
-		}
-		if !settings.IsValidNtfyURL(target.URL) {
-			badRequest(w, errors.New("url must be a http(s) URL with a topic"))
-			return
-		}
-		if !settings.SendNtfy(target, testNotification) {
-			writeJSON(w, http.StatusBadGateway, errorBody{Error: "failed to send test notification"})
-			return
-		}
-		writeJSON(w, http.StatusOK, okBody)
+		writeJSON(w, http.StatusOK, input)
 	})
 
 	mux.HandleFunc("POST /api/notification-settings/test/discord", func(w http.ResponseWriter, r *http.Request) {
-		body, err := bodyAsMap(readBody(r))
-		if err != nil {
-			badRequest(w, err)
+		raw, ok := readJSONBody(w, r)
+		if !ok {
 			return
 		}
-		webhookURL := trimStringField(body, "webhookUrl")
-		if !settings.IsValidDiscordWebhookURL(webhookURL) {
-			badRequest(w, errors.New("webhookUrl must be a Discord webhook URL"))
+		webhookURL, err := settings.ParseNotificationTestDiscordInput(raw)
+		if err != nil {
+			badRequest(w, err)
 			return
 		}
 		if !settings.SendDiscord(settings.DiscordTarget{WebhookURL: webhookURL}, testNotification) {
@@ -248,19 +241,20 @@ func mountNotificationSettings(mux *http.ServeMux, d Deps) {
 	})
 }
 
-// bodyAsMap decodes a loose request body. Non-object JSON or a broken
-// stream yields the route-level "invalid JSON body" error.
-func bodyAsMap(raw json.RawMessage) (map[string]any, error) {
-	var body map[string]any
-	if err := json.Unmarshal(raw, &body); err != nil || body == nil {
-		return nil, errors.New("invalid JSON body")
-	}
-	return body, nil
-}
+var jsonMediaType = regexp.MustCompile(`^application/([\w.-]+\+)?json$`)
 
-func trimStringField(body map[string]any, key string) string {
-	s, _ := body[key].(string)
-	return strings.TrimSpace(s)
+// readJSONBody enforces the JSON Content-Type and returns the raw body.
+func readJSONBody(w http.ResponseWriter, r *http.Request) (json.RawMessage, bool) {
+	contentType := r.Header.Get("Content-Type")
+	mediaType := ""
+	if contentType != "" {
+		mediaType = strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	}
+	if !jsonMediaType.MatchString(mediaType) {
+		badRequest(w, errors.New("content-type must be application/json"))
+		return nil, false
+	}
+	return readBody(r), true
 }
 
 func readBody(r *http.Request) json.RawMessage {

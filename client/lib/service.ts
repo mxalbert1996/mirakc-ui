@@ -5,6 +5,23 @@ type Service = components["schemas"]["MirakurunService"];
 type Program = components["schemas"]["MirakurunProgram"];
 type Channel = components["schemas"]["MirakurunChannel"];
 
+/**
+ * URL の ?program= を番組の id (0 以上の安全な整数) として読む。数値か、数字だけの文字列を受ける。
+ * 16 進・指数・符号・空白は受けない。
+ * 文字列のまま持つと Router が URL に引用符を付けて書くため、number で持つ。
+ */
+export function parseProgramId(value: unknown): number | undefined {
+  let n: number;
+  if (typeof value === "number") {
+    n = value;
+  } else if (typeof value === "string" && /^[0-9]+$/.test(value)) {
+    n = Number(value);
+  } else {
+    return undefined;
+  }
+  return Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
 /** 番組の属するサービス (channel) を networkId / serviceId で引く。 */
 export function serviceOfProgram(services: Service[], program: Program): Service | undefined {
   return services.find(
@@ -41,18 +58,16 @@ export function buildChannelGroups(channels: Channel[], services: Service[]): Ch
   const byKey = new Map(
     services.map((service) => [`${service.networkId}:${service.serviceId}`, service]),
   );
-  return channels
-    .map((channel) => ({
+  return sortChannelGroups(
+    channels.map((channel) => ({
       id: channel.channel,
       type: channel.type,
       name: channel.name,
-      services: sortServices(
-        channel.services
-          .map((s) => byKey.get(`${s.networkId}:${s.serviceId}`))
-          .filter((service): service is Service => service !== undefined),
-      ),
-    }))
-    .sort(compareChannelGroups);
+      services: channel.services
+        .map((s) => byKey.get(`${s.networkId}:${s.serviceId}`))
+        .filter((service): service is Service => service !== undefined),
+    })),
+  );
 }
 
 /**
@@ -60,6 +75,11 @@ export function buildChannelGroups(channels: Channel[], services: Service[]): Ch
  * mirakc の ChannelType 全 4 種 (GR / BS / CS / SKY) を対象にする。
  */
 export const CHANNEL_TYPES: ChannelType[] = ["GR", "BS", "CS", "SKY"];
+
+/** 文字列が channel type かどうか。 */
+export function isChannelType(value: string): value is ChannelType {
+  return (CHANNEL_TYPES as readonly string[]).includes(value);
+}
 
 /** 既定の channel type。リスト先頭を採用する (番組表の redirect 先など)。 */
 export const DEFAULT_CHANNEL_TYPE: ChannelType = CHANNEL_TYPES[0];
@@ -70,64 +90,40 @@ export function channelTypeLabel(id: ChannelType): string {
 }
 
 /**
- * ch バッジに出す番号。リモコン番号を優先し、無ければ serviceId。
- *
- * BS / CS はリモコン番号を持たず、mirakc はキーを省略せず 0 を返す。
- * 0 は未設定として扱い、選局番号 (3 桁) と一致する serviceId を出す。
+ * ch バッジに出す番号。リモコン番号を優先し、無いか 0 なら serviceId。
+ * 0 は番号なしの扱い (BS/CS は 0 が来うる) なので、?? ではなく || で落とす。
  */
 export function serviceNumber(service: Service): number {
   return service.remoteControlKeyId || service.serviceId;
 }
 
-/**
- * サービスの表示順比較。選局番号 (serviceNumber) の昇順。GR はリモコン番号、
- * BS / CS / SKY は serviceId が効く。同じ番号のサービスは serviceId /
- * networkId で安定させる。
- */
+/** 選局番号の昇順、同値なら serviceId、次に networkId の昇順。 */
 function compareServices(a: Service, b: Service): number {
   return (
     serviceNumber(a) - serviceNumber(b) || a.serviceId - b.serviceId || a.networkId - b.networkId
   );
 }
 
-/** サービス一覧を表示順 (compareServices) に並べた新しい配列を返す。 */
+/** サービスを選局番号順に並べた新しい配列を返す (入力は書き換えない)。 */
 export function sortServices(services: Service[]): Service[] {
   return [...services].sort(compareServices);
 }
 
-/** group の表示順の基準になるサービス (配下で最も選局番号が小さいもの)。 */
-function headService(group: ChannelGroup): Service | undefined {
-  let head: Service | undefined;
-  for (const service of group.services) {
-    if (head === undefined || compareServices(service, head) < 0) {
-      head = service;
-    }
-  }
-  return head;
-}
-
 /**
- * チャンネル (group) の表示順比較。配下の先頭サービス (表示順) で並べる。
- * サービスを持たない group は末尾へ回し、channel id で安定させる。
+ * チャンネルグループを、配下のサービスの最小 (選局番号順) で並べた新しい配列を
+ * 返す (入力は書き換えない)。サービスを持たないグループは末尾に置く。
  */
-function compareChannelGroups(a: ChannelGroup, b: ChannelGroup): number {
-  const aHead = headService(a);
-  const bHead = headService(b);
-  if (aHead !== undefined && bHead !== undefined) {
-    return compareServices(aHead, bHead);
-  }
-  if (aHead !== undefined) {
-    return -1;
-  }
-  if (bHead !== undefined) {
-    return 1;
-  }
-  return a.id.localeCompare(b.id, undefined, { numeric: true });
-}
-
-/** チャンネル一覧を表示順 (compareChannelGroups) に並べた新しい配列を返す。 */
 export function sortChannelGroups(groups: ChannelGroup[]): ChannelGroup[] {
-  return [...groups].sort(compareChannelGroups);
+  const head = (group: ChannelGroup): Service | undefined => sortServices(group.services)[0];
+  return groups
+    .map((group) => ({ group, head: head(group) }))
+    .sort((a, b) => {
+      if (a.head === undefined || b.head === undefined) {
+        return Number(a.head === undefined) - Number(b.head === undefined);
+      }
+      return compareServices(a.head, b.head);
+    })
+    .map((entry) => entry.group);
 }
 
 /**

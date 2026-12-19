@@ -4,28 +4,46 @@ import { matchesKeywordRule } from "../../lib/shared/keyword-rules.ts";
 import type { KeywordRule } from "../../lib/api/keyword-rules.ts";
 import type { ChannelGroup } from "../../lib/service.ts";
 import { buildUpcoming } from "../../lib/keyword-preview.ts";
-import Icon from "../atoms/Icon.tsx";
-import PageHeader from "../organisms/PageHeader.tsx";
-import RuleCard from "../organisms/KeywordRules/RuleCard.tsx";
-import ColorSchemeToggle from "../../islands/ColorSchemeToggle.tsx";
+import Button from "../atoms/Button.tsx";
+import RecordingsHead from "../organisms/Recordings/Head.tsx";
+import RuleRow from "../organisms/KeywordRules/RuleRow.tsx";
 import { t } from "../../locales/i18n.ts";
+import ConfirmDialog from "../molecules/ConfirmDialog.tsx";
+import List from "../molecules/List.tsx";
+import ListSkeleton from "../molecules/ListSkeleton.tsx";
+import State from "../molecules/State.tsx";
+import { useConfirmAction } from "../../hooks/use-confirm-action.ts";
+import { ToastContext } from "../../hooks/use-toast.ts";
+import { useToastView } from "../../hooks/use-toast-view.tsx";
+import type { PageStatus } from "../../lib/page-status.ts";
 import styles from "./KeywordRules.module.css";
 
 type Service = components["schemas"]["MirakurunService"];
 type Program = components["schemas"]["MirakurunProgram"];
 
+const NO_RULES: KeywordRule[] = [];
+const NO_SERVICES: Service[] = [];
+const NO_CHANNELS: ChannelGroup[] = [];
+const NO_PROGRAMS: Program[] = [];
+
 type Props = {
-  /** 登録済みルール一覧。 */
-  rules: KeywordRule[];
+  /** 一覧の状態。loading は一覧の位置を骨組みに、error は取得失敗の表示にする。 */
+  status: PageStatus;
 
-  /** 一致プレビュー (今後 7 日間) の組み立てに使うサービス一覧。 */
-  services: Service[];
+  /** error の「再試行」。 */
+  onRetry: () => void;
 
-  /** チャンネル条件チップの表示に使うチャンネル一覧。 */
-  channels: ChannelGroup[];
+  /** 登録済みルール一覧。ready のときに渡す。 */
+  rules?: KeywordRule[];
 
-  /** 一致件数の対象にする番組一覧。 */
-  programs: Program[];
+  /** 一致プレビュー (今後 7 日間) の組み立てに使うサービス一覧。ready のときに渡す。 */
+  services?: Service[];
+
+  /** チャンネル条件チップの表示に使うチャンネル一覧。ready のときに渡す。 */
+  channels?: ChannelGroup[];
+
+  /** 一致件数の対象にする番組一覧。ready のときに渡す。 */
+  programs?: Program[];
 
   /** 現在時刻 (epoch ms)。「今後 7 日間」の起点。データ源 (route) が注入する。 */
   currentEpochMs: number;
@@ -33,151 +51,134 @@ type Props = {
   /** トグル・削除の処理中。操作を無効にする。 */
   busy?: boolean;
 
-  /** 新規登録モーダル (/settings/keywords/new) へ遷移する。 */
+  /** 新規登録モーダル (/recordings/keywords/new) へ遷移する。 */
   onAdd: () => void;
 
-  /** 編集モーダル (/settings/keywords/$ruleId) へ遷移する。 */
+  /** 編集モーダル (/recordings/keywords/$ruleId) へ遷移する。 */
   onEdit: (rule: KeywordRule) => void;
 
-  /** 有効/停止を切り替える。 */
-  onToggle: (rule: KeywordRule) => void;
+  /** 有効/停止を切り替える。失敗は reject。結果は template がトーストで出す。 */
+  onToggle: (rule: KeywordRule) => Promise<void>;
 
-  /** ルールを削除する。 */
-  onRemove: (rule: KeywordRule) => void;
-
-  /** 設定ポータル (/settings) へ戻る。 */
-  onBackToSettings: () => void;
-
-  /** 番組表へ戻る。 */
-  onBack: () => void;
-
-  /** 視聴画面 (/watch) へ遷移する。 */
-  onOpenWatch: () => void;
+  /** ルールを削除する。失敗は reject。結果は template がトーストで出す。 */
+  onRemove: (rule: KeywordRule) => Promise<void>;
 
   /** モーダル用のスロット (子ルートの Outlet を流し込む)。 */
   children?: ReactNode;
 };
 
 /**
- * キーワード自動録画の管理ページ。ツールバー + 集計付きヘッダ + ルールカード
- * 一覧。空状態は登録ボタン付きの案内を出す。登録/編集モーダルは子ルートが
- * 描画し、`children` (Outlet) としてこの上に重なる。
+ * 録画の画面の「キーワード録画」タブ。タブと「追加」のヘッダ + ルールカード
+ * 一覧。読み込み中は一覧を骨組みにし、取得に失敗したら
+ * 「再試行」付きのエラーを出す。登録/編集モーダルは子ルートが描画し、
+ * `children` (Outlet) としてこの上に重なる。切り替え・削除の結果はトースト
+ * で出す。
  */
 export default function KeywordRules(props: Props) {
+  const { toast, show } = useToastView();
+  const ready = props.status === "ready";
+  const rules = props.rules ?? NO_RULES;
+
   const upcoming = useMemo(
-    () => buildUpcoming(props.programs, props.services, props.currentEpochMs),
+    () =>
+      buildUpcoming(
+        props.programs ?? NO_PROGRAMS,
+        props.services ?? NO_SERVICES,
+        props.currentEpochMs,
+      ),
     [props.programs, props.services, props.currentEpochMs],
   );
 
   const matchCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const rule of props.rules) {
+    for (const rule of rules) {
       counts.set(
         rule.id,
         upcoming.filter((entry) => matchesKeywordRule(rule, entry.target)).length,
       );
     }
     return counts;
-  }, [props.rules, upcoming]);
+  }, [rules, upcoming]);
 
-  // 有効ルールのいずれかに一致する番組数 (重複は 1 番組と数える)。
-  const totalUpcoming = useMemo(() => {
-    const ids = new Set<number>();
-    for (const rule of props.rules) {
-      if (!rule.enabled) {
-        continue;
-      }
-      for (const entry of upcoming) {
-        if (matchesKeywordRule(rule, entry.target)) {
-          ids.add(entry.program.id);
-        }
-      }
-    }
-    return ids.size;
-  }, [props.rules, upcoming]);
+  const toggle = (rule: KeywordRule) => {
+    props
+      .onToggle(rule)
+      .then(() =>
+        show(t(rule.enabled ? "common.toast.disabled" : "common.toast.enabled"), "success"),
+      )
+      .catch(() => show(t("common.toast.toggleFailed"), "error"));
+  };
 
-  const enabledCount = props.rules.filter((rule) => rule.enabled).length;
+  // 削除の確認。閉じる動き中も題を出せるよう、対象は閉じても残す。
+  // 結果はトーストで伝わるので、成功でも失敗でも確認は閉じる。
+  const removal = useConfirmAction((rule: KeywordRule) =>
+    props
+      .onRemove(rule)
+      .then(() => show(t("common.toast.removed"), "success"))
+      .catch(() => show(t("common.toast.removeFailed"), "error")),
+  );
 
   return (
-    <div className="app-root">
-      <PageHeader
-        icon="label"
-        title={t("keyword.title")}
-        subtitle={t("keyword.subtitle")}
-        links={[
-          {
-            icon: "grid_view",
-            label: t("keyword.toolbar.epg"),
-            onClick: props.onBack,
-          },
-          {
-            icon: "live_tv",
-            label: t("watch.open"),
-            onClick: props.onOpenWatch,
-          },
-          {
-            icon: "settings",
-            label: t("keyword.toolbar.settings"),
-            onClick: props.onBackToSettings,
-          },
-        ]}
-      >
-        <ColorSchemeToggle />
-      </PageHeader>
-
+    <>
       <main className={styles.page}>
         <div className={styles.pageInner}>
-          {props.rules.length === 0 ? (
-            <div className={styles.empty}>
-              <span className={styles.emptyIcon}>
-                <Icon size={44}>label</Icon>
-              </span>
-              <h2 className={styles.emptyTitle}>{t("keyword.empty.title")}</h2>
-              <p className={styles.emptyText}>{t("keyword.empty.description")}</p>
-              <button type="button" className={styles.addButton} onClick={props.onAdd}>
-                <Icon size={16}>add</Icon>
-                {t("keyword.add")}
-              </button>
-            </div>
-          ) : (
-            <>
-              <div className={styles.pageHead}>
-                <div className={styles.pageHeadText}>
-                  <h2 className={styles.pageTitle}>{t("keyword.head.title")}</h2>
-                  <p className={styles.pageSummary}>
-                    {t("keyword.head.summary", {
-                      total: props.rules.length,
-                      enabled: enabledCount,
-                      matches: totalUpcoming,
-                    })}
-                  </p>
-                </div>
-                <button type="button" className={styles.addButton} onClick={props.onAdd}>
-                  <Icon size={16}>add</Icon>
+          <RecordingsHead
+            current="keywords"
+            action={
+              props.status !== "error" ? (
+                <Button variant="primary" icon="plus" onClick={props.onAdd}>
                   {t("keyword.add")}
-                </button>
-              </div>
-              <ul className={styles.list}>
-                {props.rules.map((rule) => (
-                  <li key={rule.id}>
-                    <RuleCard
-                      rule={rule}
-                      channels={props.channels}
-                      matchCount={matchCounts.get(rule.id) ?? 0}
-                      disabled={props.busy}
-                      onToggle={() => props.onToggle(rule)}
-                      onEdit={() => props.onEdit(rule)}
-                      onRemove={() => props.onRemove(rule)}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </>
+                </Button>
+              ) : undefined
+            }
+          />
+          {props.status === "loading" && <ListSkeleton rows={3} label={t("common.loading")} />}
+          {props.status === "error" && (
+            <State
+              variant="error"
+              title={t("keyword.loadFailed")}
+              description={t("common.loadFailedDescription")}
+              onRetry={props.onRetry}
+            />
+          )}
+          {ready && rules.length === 0 && (
+            <State title={t("keyword.empty.title")} description={t("keyword.empty.description")} />
+          )}
+          {ready && rules.length > 0 && (
+            <List>
+              {rules.map((rule) => (
+                <RuleRow
+                  key={rule.id}
+                  rule={rule}
+                  channels={props.channels ?? NO_CHANNELS}
+                  matchCount={matchCounts.get(rule.id) ?? 0}
+                  disabled={props.busy}
+                  onToggle={() => toggle(rule)}
+                  onEdit={() => props.onEdit(rule)}
+                  onRemove={() => removal.ask(rule)}
+                />
+              ))}
+            </List>
           )}
         </div>
       </main>
 
-      {props.children}
-    </div>
+      <ConfirmDialog
+        open={removal.open}
+        danger
+        pending={removal.pending}
+        title={t("keyword.removeDialog.title", { keyword: removal.target?.keyword ?? "" })}
+        confirmLabel={t("keyword.card.remove")}
+        cancelLabel={t("common.cancel")}
+        onConfirm={removal.confirm}
+        onCancel={removal.close}
+      >
+        {t("keyword.removeDialog.description")}
+      </ConfirmDialog>
+
+      <ToastContext.Provider value={show}>{props.children}</ToastContext.Provider>
+
+      {toast}
+    </>
   );
 }

@@ -30,6 +30,18 @@ export const WithSource: Story = {
   args: { comment: { ...sampleLiveComments[2], name: "" }, showSource: true },
 };
 
+/** 映像上のオーバーレイ表示 (取得元ラベル・名前付き)。余白・大きさ・並びはタブ側と同じで、色と影だけが映像用。背面は暗い地。 */
+export const OnVideo: Story = {
+  args: { comment: sampleLiveComments[2], onVideo: true, showSource: true },
+  decorators: [
+    (Story) => (
+      <div style={{ background: "var(--color-video-bg)", padding: "1.6rem" }}>
+        <Story />
+      </div>
+    ),
+  ],
+};
+
 /** 長文。折り返しは本文領域に収まり、時刻列を巻き込まない。 */
 export const LongText: Story = {
   args: {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mxalbert1996/mirakc-ui/server-go/internal/api"
+	"github.com/mxalbert1996/mirakc-ui/server-go/internal/settings"
 )
 
 // exportVersion is the only export.json format this importer understands.
@@ -87,15 +88,19 @@ func Import(s *Store, exportPath string, log *slog.Logger) error {
 	}
 
 	// notification is null when never saved or invalid in Deno: leave the
-	// singleton unset and GET falls back to the all-off defaults.
+	// singleton unset and GET falls back to the all-off defaults. Normalize
+	// legacy shapes (dropping old ntfy url/token) before saving.
 	var notification []byte
 	if raw := file.Collections.Notification; len(raw) > 0 && !isNull(raw) {
-		var settings api.NotificationSettings
-		if err := strictDecode(raw, &settings); err != nil {
+		normalized, ok := settings.NormalizeNotificationSettings(raw)
+		if !ok {
 			skipped++
-			log.Warn("import: skipping invalid notification settings", "error", err)
+			log.Warn("import: skipping invalid notification settings")
+		} else if encoded, err := json.Marshal(normalized); err != nil {
+			skipped++
+			log.Warn("import: failed to encode notification settings", "error", err)
 		} else {
-			notification = raw
+			notification = encoded
 		}
 	}
 

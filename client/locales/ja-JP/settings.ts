@@ -1,20 +1,19 @@
 export default {
   title: "設定",
-  subtitle: "録画・通知の設定をまとめて管理。",
-  lead: "録画と通知に関する設定画面の一覧です。",
-  open: "設定を開く",
-  epg: "番組表へ",
-  cards: {
-    keyword: {
-      description:
-        "キーワードに一致する番組を自動で録画予約します。期間・チャンネル・ジャンルで絞り込みできます。",
-    },
-    notification: {
-      description: "録画の開始・終了を ntfy.sh や Discord へ通知します。",
-    },
-    liveComment: {
-      description:
-        "コメントの取得元 (ニコ生・NX-Jikkyo) を選び、各チャンネルを実況チャンネルに割り当てます。",
+  notificationLoading: "通知を読み込み中",
+  liveCommentLoading: "実況コメントを読み込み中",
+  notificationLoadFailed: "通知設定を取得できません",
+  liveCommentLoadFailed: "実況コメントの設定を取得できません",
+  notificationLoadFailedDescription:
+    "保存済みの値を読めなかったので、入力欄は出していません。既定値で上書きしないためです。",
+  liveCommentLoadFailedDescription: "保存済みの対応を読めなかったので、一覧は出していません。",
+  display: {
+    title: "表示",
+    theme: "テーマ",
+    themeOptions: {
+      auto: "自動",
+      light: "ライト",
+      dark: "ダーク",
     },
   },
   playback: {
@@ -24,8 +23,6 @@ export default {
       description:
         "対応ブラウザでは H.265 で配信します。オフのときは H.264 で配信します。設定はこのブラウザにのみ保存され、次にチャンネルを選んだときから反映されます。",
       unsupported: "このブラウザは HEVC の再生に対応していません。",
-      on: "オン",
-      off: "オフ",
     },
   },
 };

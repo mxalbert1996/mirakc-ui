@@ -8,10 +8,6 @@ import (
 	"github.com/mxalbert1996/mirakc-ui/server-go/internal/api"
 )
 
-// The normalized input types serialize back to their OpenAPI wire shapes —
-// the same objects the Deno parse functions returned, which the stores then
-// persisted. HTML escaping stays off for JSON.stringify parity.
-
 func (i KeywordRuleInput) MarshalJSON() ([]byte, error) {
 	type wire struct {
 		Keyword  string     `json:"keyword"`
@@ -33,21 +29,21 @@ func (i KeywordRuleInput) MarshalJSON() ([]byte, error) {
 
 func (m LiveCommentMappingInput) MarshalJSON() ([]byte, error) {
 	type wire struct {
-		Channel     string                      `json:"channel"`
-		Assignments []api.LiveCommentAssignment `json:"assignments"`
-		Enabled     bool                        `json:"enabled"`
+		Channel   string                            `json:"channel"`
+		Source    api.LiveCommentMappingInputSource `json:"source"`
+		ChannelId string                            `json:"channelId"`
+		Enabled   bool                              `json:"enabled"`
 	}
 	return marshalWire(wire{
-		Channel:     m.Channel,
-		Assignments: m.Assignments,
-		Enabled:     m.Enabled,
+		Channel:   m.Channel,
+		Source:    m.Source,
+		ChannelId: m.ChannelId,
+		Enabled:   m.Enabled,
 	})
 }
 
 func (s NotificationSettings) MarshalJSON() ([]byte, error) {
 	type wire struct {
-		URL               string `json:"url"`
-		Token             string `json:"token"`
 		DiscordWebhookURL string `json:"discordWebhookUrl"`
 		OnSchedule        bool   `json:"onSchedule"`
 		OnStart           bool   `json:"onStart"`
@@ -56,8 +52,6 @@ func (s NotificationSettings) MarshalJSON() ([]byte, error) {
 		OnRemove          bool   `json:"onRemove"`
 	}
 	return marshalWire(wire{
-		URL:               s.URL,
-		Token:             s.Token,
 		DiscordWebhookURL: s.DiscordWebhookURL,
 		OnSchedule:        s.OnSchedule,
 		OnStart:           s.OnStart,

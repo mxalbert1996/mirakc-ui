@@ -1,8 +1,0 @@
-/* 画面（ビューポート）中央にローディングを表示する。祖先の高さに依存しないよう
-   100dvh を基準にする。 */
-.container {
-  min-height: 100dvh;
-  display: grid;
-  place-content: center;
-  padding: 1.6rem;
-}

@@ -1,69 +1,41 @@
-import { useMemo } from "react";
-
 import type { components } from "../../../lib/api/schema.d.ts";
-import { genreOf } from "../../../lib/genre.ts";
-import { extractProgramMarks } from "../../../lib/program-status.ts";
+import { airStateOf } from "../../../lib/program-status.ts";
 import { t } from "../../../locales/i18n.ts";
-import GenreTag from "../../atoms/GenreTag.tsx";
-import ProgramMarks from "../../atoms/ProgramMarks.tsx";
-import ChannelBadge from "../../atoms/ChannelBadge.tsx";
-import Icon from "../../atoms/Icon.tsx";
-import ProgramExtended from "../../molecules/Program/Extended.tsx";
-import { formatHm, formatMd, formatWeekday } from "../../../lib/datetime.ts";
+import ProgramDetailBody from "../../molecules/Program/DetailBody.tsx";
 import styles from "./InfoTab.module.css";
 
-type Service = components["schemas"]["MirakurunService"];
 type Program = components["schemas"]["MirakurunProgram"];
+type Service = components["schemas"]["MirakurunService"];
 
 type Props = {
-  /** 番組。 */
-  program: Program;
-  /** サービス (チャンネル)。 */
-  service: Service;
+  /** 視聴中の局の放送中の番組。無ければ「番組情報なし」を出す。 */
+  program?: Program;
+
+  /** 視聴中の局。 */
+  service?: Service;
+
+  /** 現在時刻 (epoch ms)。「放送中」のバッジの判定に使う。component 内で時計を読まず、データ源が注入する。 */
+  now: number;
 };
 
-/** 番組情報タブ。タグ・タイトル・メタ・番組内容・詳細情報。 */
-export default function InfoTab({ program, service }: Props) {
-  const genre = genreOf(program);
-  // program.name からステータス記号 ([字] 等) を抽出し、表示名から除去する。
-  const { name: programName, marks } = useMemo(
-    () => extractProgramMarks(program.name),
-    [program.name],
-  );
-  const durationMin = Math.round(program.duration / 60000);
-  const dateLabel = `${formatMd(program.startAt)}(${formatWeekday(program.startAt)})`;
+/** 視聴画面の「番組情報」タブ。番組の詳細のパネルと同じ部品で描く (操作のボタンは出さない)。 */
+export default function InfoTab({ program, service, now }: Props) {
+  if (!program) {
+    return (
+      <div className={styles.tab}>
+        <p className={styles.empty}>{t("watch.noProgram")}</p>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.tab}>
-      <div className={styles.tags}>
-        <GenreTag genreKey={genre.key} />
-      </div>
-      <h2 className={styles.title}>
-        {programName}
-        <ProgramMarks marks={marks} variant="title" />
-      </h2>
-      <div className={styles.meta}>
-        <div className={styles.row}>
-          <ChannelBadge service={service} size="sm" />
-          <span className={styles.ch}>{service.name}</span>
-        </div>
-        <div className={styles.row}>
-          <Icon size={17}>schedule</Icon>
-          <span>
-            {dateLabel}
-            {formatHm(program.startAt)} – {formatHm(program.startAt + program.duration)}
-          </span>
-          <span className={styles.duration}>{durationMin}分</span>
-        </div>
-      </div>
-      <div className={styles.section}>
-        <h3 className={styles.heading}>{t("watch.info.content")}</h3>
-        <p className={styles.paragraph}>{program.description ?? ""}</p>
-      </div>
-      <div className={styles.section}>
-        <h3 className={styles.heading}>{t("watch.info.extended")}</h3>
-        <ProgramExtended program={program} />
-      </div>
+      <ProgramDetailBody
+        program={program}
+        service={service}
+        airing={airStateOf(program, now) === "airing"}
+        genre
+      />
     </div>
   );
 }

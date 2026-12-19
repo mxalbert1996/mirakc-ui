@@ -1,13 +1,15 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { t } from "../../../locales/i18n.ts";
 import { $api } from "../../../lib/api/client.ts";
 import {
-  fetchLiveCommentMappings,
   type LiveCommentMappingInput,
   updateLiveCommentMapping,
 } from "../../../lib/api/live-comment-settings.ts";
-import { buildChannelGroups } from "../../../lib/service.ts";
+import { liveCommentMappingsQuery } from "../../../lib/api/queries.ts";
+import { useChannelGroups } from "../../../hooks/use-channel-groups.ts";
+import { useSaveAndClose } from "../../../hooks/use-save-and-close.ts";
 import MappingFormModal from "../../../components/organisms/LiveComment/MappingFormModal.tsx";
 
 export const Route = createFileRoute("/settings/live-comments/$id")({
@@ -18,37 +20,30 @@ export const Route = createFileRoute("/settings/live-comments/$id")({
 function EditLiveCommentMappingModal() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
 
-  const mappings = useQuery({
-    queryKey: ["live-comment-settings"],
-    queryFn: () => fetchLiveCommentMappings(),
-  });
+  const mappings = useQuery(liveCommentMappingsQuery);
   const services = $api.useQuery("get", "/services");
   const channels = $api.useQuery("get", "/channels");
 
-  const channelGroups = useMemo(
-    () => buildChannelGroups(channels.data ?? [], services.data ?? []),
-    [channels.data, services.data],
-  );
+  const channelGroups = useChannelGroups(channels.data, services.data);
 
   const mapping = (mappings.data ?? []).find((m) => m.id === id);
 
-  const close = () => navigate({ to: "/settings/live-comments" });
+  const close = () => navigate({ to: "/settings" });
 
-  // 読み込み完了後も対象が無い (削除済み等) なら一覧へ戻す。
+  // 読み込み完了後も対象が無い (削除済み等) なら設定のページへ戻す。
   useEffect(() => {
     if (!mappings.isPending && mapping === undefined) {
       close();
     }
   }, [mappings.isPending, mapping]);
 
-  const update = useMutation({
+  // 失敗では閉じず、入力を残す。文言はダイアログの中に出す (isError から決める)。
+  const update = useSaveAndClose({
     mutationFn: (input: LiveCommentMappingInput) => updateLiveCommentMapping(id, input),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["live-comment-settings"] });
-      close();
-    },
+    invalidateKey: liveCommentMappingsQuery.queryKey,
+    successMessage: t("common.toast.saved"),
+    close,
   });
 
   if (mapping === undefined) {
@@ -61,6 +56,7 @@ function EditLiveCommentMappingModal() {
       initial={mapping}
       channels={channelGroups}
       busy={update.isPending}
+      error={update.isError ? t("common.toast.saveFailed") : undefined}
       onSave={(input) => update.mutate(input)}
       onClose={close}
     />

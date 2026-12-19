@@ -1,4 +1,6 @@
 import { CHANNEL_TYPES, type ChannelType, channelTypeLabel } from "../../../lib/service.ts";
+import { t } from "../../../locales/i18n.ts";
+import Segmented from "../../atoms/Segmented.tsx";
 import styles from "./ChannelTypeTabList.module.css";
 
 type Props = {
@@ -7,24 +9,22 @@ type Props = {
 
   /** channel type を切り替える。 */
   onChangeChannelType: (channelType: ChannelType) => void;
+
+  /** 親の幅いっぱいに広げ、選択肢を等分する。 */
+  block?: boolean;
 };
 
-/** 地上波 / BS / CS の channel type 切替タブ。 */
+/** 地上波 / BS / CS の channel type 切替。 */
 export default function ChannelTypeTabList(props: Props) {
+  const options = CHANNEL_TYPES.map((id) => ({ value: id, label: channelTypeLabel(id) }));
   return (
-    <div className={styles.channelTypeTabs}>
-      {CHANNEL_TYPES.map((id) => (
-        <button
-          key={id}
-          type="button"
-          className={`${styles.channelTypeTab} ${
-            props.channelType === id ? styles.channelTypeTabActive : ""
-          }`}
-          onClick={() => props.onChangeChannelType(id)}
-        >
-          {channelTypeLabel(id)}
-        </button>
-      ))}
-    </div>
+    <Segmented
+      label={t("program.channelTypeGroup")}
+      options={options}
+      value={props.channelType}
+      onChange={props.onChangeChannelType}
+      block={props.block}
+      className={styles.channelTypeTabs}
+    />
   );
 }

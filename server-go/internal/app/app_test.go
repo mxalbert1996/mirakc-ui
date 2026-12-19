@@ -18,6 +18,7 @@ import (
 	"github.com/mxalbert1996/mirakc-ui/server-go/internal/comments"
 	"github.com/mxalbert1996/mirakc-ui/server-go/internal/httpapi"
 	"github.com/mxalbert1996/mirakc-ui/server-go/internal/keyword"
+	"github.com/mxalbert1996/mirakc-ui/server-go/internal/settings"
 	"github.com/mxalbert1996/mirakc-ui/server-go/internal/store"
 )
 
@@ -110,26 +111,28 @@ func (f *fakeMirakc) programFetchCount() int {
 	return f.programFetches
 }
 
-// fakeNtfy captures the JSON-publish body SendNtfy posts to the base URL.
-type fakeNtfy struct {
-	mu     sync.Mutex
-	bodies []string
+type sentNotification struct {
+	target settings.DiscordTarget
+	n      settings.Notification
 }
 
-func (f *fakeNtfy) handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		f.mu.Lock()
-		f.bodies = append(f.bodies, string(body))
-		f.mu.Unlock()
-		w.WriteHeader(http.StatusOK)
-	})
+// fakeSender records notifications instead of posting to Discord.
+type fakeSender struct {
+	mu    sync.Mutex
+	items []sentNotification
 }
 
-func (f *fakeNtfy) notifications() []string {
+func (f *fakeSender) send(target settings.DiscordTarget, n settings.Notification) bool {
+	f.mu.Lock()
+	f.items = append(f.items, sentNotification{target: target, n: n})
+	f.mu.Unlock()
+	return true
+}
+
+func (f *fakeSender) notifications() []sentNotification {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string{}, f.bodies...)
+	return append([]sentNotification{}, f.items...)
 }
 
 func newTestApp(t *testing.T, d Deps) (*App, *httptest.Server) {
@@ -151,9 +154,11 @@ func newStore(t *testing.T) *store.Store {
 	return st
 }
 
-func seedNotification(t *testing.T, st *store.Store, url string, toggles string) {
+const testWebhook = "https://discord.com/api/webhooks/123/abc"
+
+func seedNotification(t *testing.T, st *store.Store, webhook string, toggles string) {
 	t.Helper()
-	raw := `{"url":"` + url + `","token":"","discordWebhookUrl":"",` + toggles + `}`
+	raw := `{"discordWebhookUrl":"` + webhook + `",` + toggles + `}`
 	if err := st.SetSingleton(store.ColNotification, []byte(raw)); err != nil {
 		t.Fatal(err)
 	}
@@ -205,10 +210,8 @@ func TestUnsetMirakcURLConvention(t *testing.T) {
 
 func TestScheduleCreatedHookNotifies(t *testing.T) {
 	st := newStore(t)
-	ntfy := &fakeNtfy{}
-	ntfyServer := httptest.NewServer(ntfy.handler())
-	t.Cleanup(ntfyServer.Close)
-	seedNotification(t, st, ntfyServer.URL+"/recording", `"onSchedule":true`)
+	sender := &fakeSender{}
+	seedNotification(t, st, testWebhook, `"onSchedule":true`)
 
 	fake := &fakeMirakc{
 		services: `[{"networkId":1,"serviceId":2,"name":"BS日テレ","channel":{"channel":"ch211"}}]`,
@@ -216,25 +219,17 @@ func TestScheduleCreatedHookNotifies(t *testing.T) {
 	upstream := httptest.NewServer(fake.handler())
 	t.Cleanup(upstream.Close)
 
-	_, ts := newTestApp(t, Deps{Store: st, Auth: httpapi.New(""), MirakcURL: upstream.URL, TimeZone: "Asia/Tokyo"})
+	_, ts := newTestApp(t, Deps{Store: st, Auth: httpapi.New(""), MirakcURL: upstream.URL, TimeZone: "Asia/Tokyo", SendDiscord: sender.send})
 
 	res, body := post(t, ts.URL+"/api/mirakc/recording/schedules", `{}`)
 	if res.StatusCode != 201 || !strings.Contains(body, `"id":101`) {
 		t.Fatalf("schedule passthrough = %d %q", res.StatusCode, body)
 	}
 
-	waitFor(t, 2*time.Second, func() bool { return len(ntfy.notifications()) > 0 })
-	n := ntfy.notifications()[0]
-	var payload struct {
-		Topic   string `json:"topic"`
-		Title   string `json:"title"`
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal([]byte(n), &payload); err != nil {
-		t.Fatalf("ntfy body: %v: %q", err, n)
-	}
-	if payload.Topic != "recording" {
-		t.Errorf("topic = %q", payload.Topic)
+	waitFor(t, 2*time.Second, func() bool { return len(sender.notifications()) > 0 })
+	payload := sender.notifications()[0].n
+	if sender.notifications()[0].target.WebhookURL != testWebhook {
+		t.Errorf("target = %q", sender.notifications()[0].target.WebhookURL)
 	}
 	if !strings.Contains(payload.Title, "夜のニュース") {
 		t.Errorf("title = %q, want the scheduled title with the program name", payload.Title)
@@ -246,10 +241,8 @@ func TestScheduleCreatedHookNotifies(t *testing.T) {
 
 func TestKeywordJobRecordsAndNotifies(t *testing.T) {
 	st := newStore(t)
-	ntfy := &fakeNtfy{}
-	ntfyServer := httptest.NewServer(ntfy.handler())
-	t.Cleanup(ntfyServer.Close)
-	seedNotification(t, st, ntfyServer.URL+"/recording", `"onSchedule":true`)
+	sender := &fakeSender{}
+	seedNotification(t, st, testWebhook, `"onSchedule":true`)
 
 	if _, err := st.Add(store.ColKeywordRules, []byte(`{"keyword":"ニュース","channels":[],"genres":[],"enabled":true}`)); err != nil {
 		t.Fatal(err)
@@ -268,6 +261,7 @@ func TestKeywordJobRecordsAndNotifies(t *testing.T) {
 		Store: st, Auth: httpapi.New(""), MirakcURL: upstream.URL, TimeZone: "Asia/Tokyo",
 		KeywordInterval: time.Hour,
 		KeywordOptions:  []keyword.Option{keyword.WithDebounce(time.Millisecond)},
+		SendDiscord:     sender.send,
 	})
 
 	waitFor(t, 5*time.Second, func() bool { return len(fake.scheduleRequests()) > 0 })
@@ -296,10 +290,10 @@ func TestKeywordJobRecordsAndNotifies(t *testing.T) {
 		t.Errorf("scheduled %d programs, want 1 (the non-matching program skipped)", len(reqs))
 	}
 
-	waitFor(t, 2*time.Second, func() bool { return len(ntfy.notifications()) > 0 })
-	n := ntfy.notifications()[0]
-	if !strings.Contains(n, "ニュース") || !strings.Contains(n, "BS日テレ") {
-		t.Errorf("keyword notification = %q", n)
+	waitFor(t, 2*time.Second, func() bool { return len(sender.notifications()) > 0 })
+	n := sender.notifications()[0].n
+	if !strings.Contains(n.Title, "ニュース") || !strings.Contains(n.Message, "BS日テレ") {
+		t.Errorf("keyword notification = %+v", n)
 	}
 }
 
@@ -368,10 +362,8 @@ func TestSSEEventGatedByToggle(t *testing.T) {
 
 func TestSSEEventNotifiesAndInvalidates(t *testing.T) {
 	st := newStore(t)
-	ntfy := &fakeNtfy{}
-	ntfyServer := httptest.NewServer(ntfy.handler())
-	t.Cleanup(ntfyServer.Close)
-	seedNotification(t, st, ntfyServer.URL+"/recording", `"onSchedule":false,"onStart":true`)
+	sender := &fakeSender{}
+	seedNotification(t, st, testWebhook, `"onSchedule":false,"onStart":true`)
 
 	fake := newFakeMirakc()
 	fake.programs = `[{"id":101,"eventId":201,"isFree":true,"name":"x","startAt":1795200000000,"duration":60,"networkId":1,"serviceId":1,"genres":[]}]`
@@ -379,7 +371,7 @@ func TestSSEEventNotifiesAndInvalidates(t *testing.T) {
 	upstream := httptest.NewServer(fake.handler())
 	t.Cleanup(upstream.Close)
 
-	_, ts := newTestApp(t, Deps{Store: st, Auth: httpapi.New(""), MirakcURL: upstream.URL, TimeZone: "Asia/Tokyo"})
+	_, ts := newTestApp(t, Deps{Store: st, Auth: httpapi.New(""), MirakcURL: upstream.URL, TimeZone: "Asia/Tokyo", SendDiscord: sender.send})
 
 	// Prime the programs cache, then invalidate via the EPG event.
 	res, _ := get(t, ts.URL+"/api/programs")
@@ -397,17 +389,10 @@ func TestSSEEventNotifiesAndInvalidates(t *testing.T) {
 	// A recording event with the toggle on fetches the program and notifies.
 	fake.pushEvent("event: recording.started\ndata: {\"programId\":101}\n\n")
 	waitFor(t, 2*time.Second, func() bool {
-		return fake.programFetchCount() == 1 && len(ntfy.notifications()) > 0
+		return fake.programFetchCount() == 1 && len(sender.notifications()) > 0
 	})
 
-	n := ntfy.notifications()[0]
-	var payload struct {
-		Title   string `json:"title"`
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal([]byte(n), &payload); err != nil {
-		t.Fatalf("ntfy body: %v: %q", err, n)
-	}
+	payload := sender.notifications()[0].n
 	if !strings.Contains(payload.Title, "夜のニュース") || !strings.Contains(payload.Title, "録画開始") {
 		t.Errorf("started title = %q", payload.Title)
 	}
@@ -477,27 +462,23 @@ func getStream(t *testing.T, url string) (status int, body string) {
 
 func TestResolveChannelID(t *testing.T) {
 	st := newStore(t)
-	addMapping := func(channel string, enabled bool, assignments string) {
+	addMapping := func(channel, source, channelID string, enabled bool) {
 		t.Helper()
 		if _, err := st.Add(store.ColLiveComment, []byte(
-			`{"channel":"`+channel+`","assignments":[`+assignments+`],"enabled":`+fmt.Sprint(enabled)+`}`)); err != nil {
+			`{"channel":"`+channel+`","source":"`+source+`","channelId":"`+channelID+`","enabled":`+fmt.Sprint(enabled)+`}`)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	addMapping("gr026", false, `{"source":"nicolive","channelId":"ch-disabled"}`)
-	addMapping("gr999", true, `{"source":"nicolive","channelId":"ch-other"}`)
-	addMapping("gr026", true, `{"source":"nx-jikkyo","channelId":"jk26"}`)
-	addMapping("gr026", true, `{"source":"nicolive","channelId":"ch2646436"}`)
-	// Seeded last (newest → iterated first by created_at DESC) so a
-	// short-circuit regression that returns unsupported on a no-assignment
-	// mapping would actually fail this test.
-	time.Sleep(2 * time.Millisecond)
-	addMapping("gr026", true, ``) // matching channel, no nicolive assignment
+	addMapping("gr026", "nicolive", "ch-disabled", false)
+	addMapping("gr999", "nicolive", "ch-other", true)
+	addMapping("gr026", "nx-jikkyo", "jk26", true)
+	addMapping("gr026", "nicolive", "ch2646436", true)
+	addMapping("gr001", "nx-jikkyo", "jk1", true)
 
 	resolve := resolveChannelID(st, "nicolive")
 	got, ok := resolve(comments.Target{Channel: "gr026"})
 	if !ok || got != "ch2646436" {
-		t.Fatalf("nicolive = %q %v, want ch2646436 (first enabled mapping WITH an assignment for the source)", got, ok)
+		t.Fatalf("nicolive = %q %v, want ch2646436", got, ok)
 	}
 
 	resolveNx := resolveChannelID(st, "nx-jikkyo")
@@ -507,7 +488,7 @@ func TestResolveChannelID(t *testing.T) {
 	}
 
 	if _, ok := resolve(comments.Target{Channel: "gr001"}); ok {
-		t.Fatal("unmapped channel must resolve to unsupported")
+		t.Fatal("channel with only nx-jikkyo mapping must not resolve nicolive")
 	}
 	if _, ok := resolve(comments.Target{Channel: ""}); ok {
 		t.Fatal("channel-less target must resolve to unsupported")
@@ -516,21 +497,18 @@ func TestResolveChannelID(t *testing.T) {
 
 func TestTranscodeTicketAuthAndUnsetConvention(t *testing.T) {
 	st := newStore(t)
-	// Unset MIRAKC_URL: the transcode route fails fast with the Go port's
-	// unset convention (Deno crashed on a relative URL with a generic 500
-	// — recorded deviation; the status matches either way).
 	_, ts := newTestApp(t, Deps{Store: st, Auth: httpapi.New("ttoken"), MirakcURL: ""})
 	creds := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("u:ttoken"))}
 	res, body := call2(t, "GET", ts.URL+"/api/transcode/services/1", creds)
-	if res.StatusCode != 500 || !strings.Contains(body, "MIRAKC_URL is not set") {
-		t.Fatalf("unset transcode = %d %q, want the convention 500", res.StatusCode, body)
+	if res.StatusCode != 503 || body != "MIRAKC_URL is not set" {
+		t.Fatalf("unset transcode = %d %q, want 503", res.StatusCode, body)
 	}
 
 	// The second one-time-ticket path accepts a ticket end to end.
 	ticket := mintTicketWith(t, ts.URL, "ttoken")
 	status, raw := getStream(t, ts.URL+"/api/transcode/services/1?ticket="+ticket)
-	if status != 500 || !strings.Contains(raw, "MIRAKC_URL is not set") {
-		t.Fatalf("ticketed transcode = %d %q — ticket must pass the auth wall (then 500, not 401)", status, raw)
+	if status != 503 || raw != "MIRAKC_URL is not set" {
+		t.Fatalf("ticketed transcode = %d %q — ticket must pass the auth wall (then 503, not 401)", status, raw)
 	}
 
 	res, _ = call2(t, "GET", ts.URL+"/api/transcode/services/1", nil)

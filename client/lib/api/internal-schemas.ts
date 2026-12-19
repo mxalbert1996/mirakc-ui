@@ -4,9 +4,9 @@
 //   npm --prefix ./docs/api run emit-server-schemas -- ../client/lib/api/internal-schemas.ts
 //   pnpm exec oxfmt client/lib/api/internal-schemas.ts
 //
-// docs/api の component schema (= JSON Schema)。クライアントはこれ 1 枚から
-// 型 (json-schema-to-ts の FromSchema) を得る (Go サーバの型は oapi-codegen が
-// 同じ docs/api から生成する)。
+// docs/api の component schema (= JSON Schema) の生成物。Go サーバの型は
+// oapi-codegen が同じ docs/api から生成し、クライアントのフォーム検証は
+// client/lib/shared/schemas/* の valibot スキーマを使う。
 
 export const internalSchemas = {
   AuthTicketResponse: {
@@ -137,32 +137,12 @@ export const internalSchemas = {
       },
     },
   },
-  LiveCommentAssignment: {
-    type: "object",
-    additionalProperties: false,
-    description:
-      "実況コメントの取得元への割り当て 1 件。\n\n取得元 (ニコニコ実況/NX-Jikkyo) と、その取得元での実況チャンネル ID を対応づける。\n",
-    required: ["source", "channelId"],
-    properties: {
-      source: {
-        type: "string",
-        enum: ["nicolive", "nx-jikkyo"],
-        description: "コメントの取得元。",
-        example: "nx-jikkyo",
-      },
-      channelId: {
-        type: "string",
-        description: "取得元のチャンネル ID。nicolive は `ch` 始まり、nx-jikkyo は `jk` 始まり。",
-        example: "jk1",
-      },
-    },
-  },
   LiveCommentMapping: {
     type: "object",
     additionalProperties: false,
     description:
-      "実況コメントの 1 チャンネル分の割り当て。\n\nmirakc のチャンネル (MirakurunChannel.channel) に対し、取得元ごとの実況チャンネル ID を対応づける。1 つのチャンネルに複数の取得元・ID を割り当てられる。チャンネル配下の全サービスでこの割り当てを使う。\n",
-    required: ["id", "channel", "assignments", "enabled", "createdAt"],
+      "実況コメントの割り当て 1 件。\n\nmirakc のチャンネル (MirakurunChannel.channel) に対し、取得元とその取得元での実況チャンネル ID を 1 組対応づける。チャンネル配下の全サービスでこの割り当てを使う。同じチャンネルに別の取得元を割り当てるときは、別のエントリとして登録する。\n",
+    required: ["id", "channel", "source", "channelId", "enabled", "createdAt"],
     properties: {
       id: {
         type: "string",
@@ -174,30 +154,16 @@ export const internalSchemas = {
         description: "対象チャンネルの Mirakurun channel (MirakurunChannel.channel)。",
         example: "27",
       },
-      assignments: {
-        type: "array",
-        items: {
-          type: "object",
-          additionalProperties: false,
-          description:
-            "実況コメントの取得元への割り当て 1 件。\n\n取得元 (ニコニコ実況/NX-Jikkyo) と、その取得元での実況チャンネル ID を対応づける。\n",
-          required: ["source", "channelId"],
-          properties: {
-            source: {
-              type: "string",
-              enum: ["nicolive", "nx-jikkyo"],
-              description: "コメントの取得元。",
-              example: "nx-jikkyo",
-            },
-            channelId: {
-              type: "string",
-              description:
-                "取得元のチャンネル ID。nicolive は `ch` 始まり、nx-jikkyo は `jk` 始まり。",
-              example: "jk1",
-            },
-          },
-        },
-        description: "取得元ごとの実況チャンネル ID の割り当て。",
+      source: {
+        type: "string",
+        enum: ["nicolive", "nx-jikkyo"],
+        description: "コメントの取得元。",
+        example: "nx-jikkyo",
+      },
+      channelId: {
+        type: "string",
+        description: "取得元のチャンネル ID。nicolive は `ch` 始まり、nx-jikkyo は `jk` 始まり。",
+        example: "jk1",
       },
       enabled: {
         type: "boolean",
@@ -215,39 +181,25 @@ export const internalSchemas = {
     additionalProperties: false,
     description:
       "実況コメント割り当ての登録および更新の入力。\n\nサーバが採番する `id` と `createdAt` を除いた項目で構成する。\n",
-    required: ["channel"],
+    required: ["channel", "source", "channelId"],
     properties: {
       channel: {
         type: "string",
-        description: "対象チャンネルの Mirakurun channel (MirakurunChannel.channel)。",
+        description:
+          "対象チャンネルの Mirakurun channel (MirakurunChannel.channel)。前後の空白は取り除き、空にはできない。",
         example: "27",
       },
-      assignments: {
-        type: "array",
-        items: {
-          type: "object",
-          additionalProperties: false,
-          description:
-            "実況コメントの取得元への割り当て 1 件。\n\n取得元 (ニコニコ実況/NX-Jikkyo) と、その取得元での実況チャンネル ID を対応づける。\n",
-          required: ["source", "channelId"],
-          properties: {
-            source: {
-              type: "string",
-              enum: ["nicolive", "nx-jikkyo"],
-              description: "コメントの取得元。",
-              example: "nx-jikkyo",
-            },
-            channelId: {
-              type: "string",
-              description:
-                "取得元のチャンネル ID。nicolive は `ch` 始まり、nx-jikkyo は `jk` 始まり。",
-              example: "jk1",
-            },
-          },
-        },
-        default: [],
+      source: {
+        type: "string",
+        enum: ["nicolive", "nx-jikkyo"],
+        description: "コメントの取得元。",
+        example: "nx-jikkyo",
+      },
+      channelId: {
+        type: "string",
         description:
-          "取得元ごとの実況チャンネル ID の割り当て。1 つのチャンネルに複数の取得元・ID を割り当ててよい。空配列または未指定は割り当て無しを表す。",
+          "取得元のチャンネル ID。nicolive は `ch` 始まり、nx-jikkyo は `jk` 始まり。前後の空白は取り除き、取得元ごとの形式に合わない値は受け付けない。",
+        example: "jk1",
       },
       enabled: {
         type: "boolean",
@@ -260,82 +212,14 @@ export const internalSchemas = {
     type: "object",
     additionalProperties: false,
     description:
-      "ntfy/Discord への録画イベント通知の設定 (保存 API の入力)。\n\n`token` と `discordWebhookUrl` は書き込み専用の秘密情報で、応答には値を出さない。未指定または空文字なら保存済みの値を保持し、非空文字なら置き換え、明示的な `null` なら空にする。\n\n各イベントのトグルが 1 つでも有効な場合は、通知先 (ntfy の `url` または Discord の `discordWebhookUrl`) の少なくとも一方が必須となる。\n",
-    required: ["url"],
+      "Discord への録画イベント通知の設定。\n\n各イベントのトグルが 1 つでも有効な場合は、`discordWebhookUrl` が必須となる。\n",
+    required: ["discordWebhookUrl", "onSchedule", "onStart", "onEnd", "onFail", "onRemove"],
     properties: {
-      url: {
-        type: "string",
-        description:
-          "通知先 ntfy のトピックまで含む URL。空文字は ntfy への通知を無効にすることを表す。",
-        example: "https://ntfy.sh/mirakc-rec",
-      },
-      token: {
-        type: ["string", "null"],
-        description:
-          "ntfy のアクセストークン。Authorization ヘッダの Bearer として送信する。書き込み専用で、未指定または空文字は保存済みの値を保持し、非空文字は置き換え、明示的な null は空にする。",
-      },
       discordWebhookUrl: {
-        type: ["string", "null"],
-        description:
-          "通知先 Discord の Incoming Webhook URL。書き込み専用で、未指定または空文字は保存済みの値を保持し、非空文字は置き換え、明示的な null は空にする。",
-        example: "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz",
-      },
-      onSchedule: {
-        type: "boolean",
-        default: false,
-        description: "録画予約の登録 (キーワード自動録画と手動) を通知するか。未指定は無効。",
-      },
-      onStart: {
-        type: "boolean",
-        default: false,
-        description: "録画開始を通知するか。未指定は無効。",
-      },
-      onEnd: {
-        type: "boolean",
-        default: false,
-        description: "録画終了を通知するか。未指定は無効。",
-      },
-      onFail: {
-        type: "boolean",
-        default: false,
-        description: "録画失敗を通知するか。未指定は無効。",
-      },
-      onRemove: {
-        type: "boolean",
-        default: false,
-        description: "録画予約の削除を通知するか。未指定は無効。",
-      },
-    },
-  },
-  NotificationSettingsView: {
-    type: "object",
-    additionalProperties: false,
-    description:
-      "ntfy/Discord への録画イベント通知の設定 (応答の形式)。\n\n`token` と `discordWebhookUrl` は書き込み専用の秘密情報であるため、値のかわりに `tokenSet` と `discordWebhookUrlSet` で設定済みかどうかだけを返す。未保存の場合は通知をすべて無効にした既定値になる。\n",
-    required: [
-      "url",
-      "tokenSet",
-      "discordWebhookUrlSet",
-      "onSchedule",
-      "onStart",
-      "onEnd",
-      "onFail",
-      "onRemove",
-    ],
-    properties: {
-      url: {
         type: "string",
         description:
-          "通知先 ntfy のトピックまで含む URL。空文字は ntfy への通知を無効にすることを表す。",
-        example: "https://ntfy.sh/mirakc-rec",
-      },
-      tokenSet: {
-        type: "boolean",
-        description: "ntfy のアクセストークンが設定済みか。トークン自体は応答に含まない。",
-      },
-      discordWebhookUrlSet: {
-        type: "boolean",
-        description: "Discord の Incoming Webhook URL が設定済みか。URL 自体は応答に含まない。",
+          "通知先 Discord の Incoming Webhook URL。空文字は Discord への通知を無効にすることを表す。",
+        example: "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz",
       },
       onSchedule: {
         type: "boolean",
@@ -372,24 +256,6 @@ export const internalSchemas = {
       },
     },
   },
-  NotificationTestNtfyRequest: {
-    type: "object",
-    description:
-      "ntfy へのテスト通知の送信先。\n\n保存前の入力値 (url/token) をそのまま受け取り、実際に ntfy へ送信する。\n",
-    required: ["url", "token"],
-    properties: {
-      url: {
-        type: "string",
-        description: "通知先 ntfy のトピックまで含む URL。",
-        example: "https://ntfy.sh/mirakc-rec",
-      },
-      token: {
-        type: "string",
-        description:
-          "ntfy のアクセストークン。空文字は未設定を表す。Authorization ヘッダの Bearer として送信する。",
-      },
-    },
-  },
   NotificationTestResponse: {
     type: "object",
     required: ["ok"],
@@ -401,6 +267,46 @@ export const internalSchemas = {
       },
     },
   },
+  RequestPutNotificationSettings: {
+    type: "object",
+    additionalProperties: false,
+    description:
+      "Discord への録画イベント通知の設定の保存入力。\n\n全項目を入力で上書きする。イベントのトグルが 1 つでも有効な場合は `discordWebhookUrl` が必須となる。\n",
+    properties: {
+      discordWebhookUrl: {
+        type: "string",
+        default: "",
+        description:
+          "通知先 Discord の Incoming Webhook URL。空文字は Discord への通知を無効にすることを表す。前後の空白は取り除き、空でない場合は Discord の Webhook URL の形式に合わない値は受け付けない。",
+        example: "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz",
+      },
+      onSchedule: {
+        type: "boolean",
+        default: false,
+        description: "録画予約の登録 (キーワード自動録画と手動) を通知するか。未指定は無効。",
+      },
+      onStart: {
+        type: "boolean",
+        default: false,
+        description: "録画開始を通知するか。未指定は無効。",
+      },
+      onEnd: {
+        type: "boolean",
+        default: false,
+        description: "録画終了を通知するか。未指定は無効。",
+      },
+      onFail: {
+        type: "boolean",
+        default: false,
+        description: "録画失敗を通知するか。未指定は無効。",
+      },
+      onRemove: {
+        type: "boolean",
+        default: false,
+        description: "録画予約の削除を通知するか。未指定は無効。",
+      },
+    },
+  },
   ResponseError: {
     type: "object",
     required: ["error"],
@@ -408,7 +314,7 @@ export const internalSchemas = {
       error: {
         type: "string",
         description: "エラーの内容を表すメッセージ。",
-        example: "keyword must be a non-empty string",
+        example: "keyword: must be a non-empty string",
       },
     },
   },

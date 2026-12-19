@@ -1,38 +1,23 @@
 /**
  * 実況連携設定 API (/api/live-comment-settings) のクライアント。
  *
- * このエンドポイントは mirakc ではなく mirakc-ui 自身の Hono が提供するため、
- * mirakc の OpenAPI から生成する $api (openapi-react-query) には含まれない。
- * 素の fetch を薄くラップする。型は docs/api の OpenAPI から
- * 旧 `deno task generate:internal`（廃止済み。同じ中身は docs/api の
- * `emit-server-schemas` で再生成できる）が生成した JSON Schema 定数
- * (client/lib/api/internal-schemas.ts) を単一ソースとし、Go サーバと同じく
- * json-schema-to-ts の FromSchema で導出する (keyword-rules クライアントと同形)。
+ * mirakc-ui 自身の Go サーバが提供するため mirakc の OpenAPI 由来の $api には
+ * 含まれない。素の fetch を薄くラップする。型は共有スキーマ
+ * (client/lib/shared/live-comment-settings.ts) を使う。
  */
-import type { FromSchema } from "json-schema-to-ts";
-import type { internalSchemas } from "./internal-schemas.ts";
+import type {
+  LiveCommentMapping,
+  LiveCommentMappingInput,
+} from "../shared/live-comment-settings.ts";
+import { ensureOk } from "./internal.ts";
 
-export type LiveCommentAssignment = FromSchema<(typeof internalSchemas)["LiveCommentAssignment"]>;
-export type LiveCommentMapping = FromSchema<(typeof internalSchemas)["LiveCommentMapping"]>;
-export type LiveCommentMappingInput = FromSchema<
-  (typeof internalSchemas)["LiveCommentMappingInput"]
->;
-
-const BASE_PATH = "/api/live-comment-settings";
-
-async function ensureOk(res: Response): Promise<Response> {
-  if (!res.ok) {
-    await res.body?.cancel();
-    throw new Error(`live-comment-settings api failed: ${res.status}`);
-  }
-  return res;
-}
+export type { LiveCommentMapping, LiveCommentMappingInput };
 
 /** 割り当て一覧を取得する。 */
 export async function fetchLiveCommentMappings(
   fetchFn: typeof fetch = fetch,
 ): Promise<LiveCommentMapping[]> {
-  const res = await ensureOk(await fetchFn(BASE_PATH));
+  const res = await ensureOk(await fetchFn("/api/live-comment-settings"), "live-comment-settings");
   return await res.json();
 }
 
@@ -42,11 +27,12 @@ export async function addLiveCommentMapping(
   fetchFn: typeof fetch = fetch,
 ): Promise<LiveCommentMapping> {
   const res = await ensureOk(
-    await fetchFn(BASE_PATH, {
+    await fetchFn("/api/live-comment-settings", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
     }),
+    "live-comment-settings",
   );
   return await res.json();
 }
@@ -58,11 +44,12 @@ export async function updateLiveCommentMapping(
   fetchFn: typeof fetch = fetch,
 ): Promise<LiveCommentMapping> {
   const res = await ensureOk(
-    await fetchFn(`${BASE_PATH}/${encodeURIComponent(id)}`, {
+    await fetchFn(`/api/live-comment-settings/${encodeURIComponent(id)}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
     }),
+    "live-comment-settings",
   );
   return await res.json();
 }
@@ -73,9 +60,8 @@ export async function removeLiveCommentMapping(
   fetchFn: typeof fetch = fetch,
 ): Promise<void> {
   const res = await ensureOk(
-    await fetchFn(`${BASE_PATH}/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    }),
+    await fetchFn(`/api/live-comment-settings/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    "live-comment-settings",
   );
   await res.body?.cancel();
 }

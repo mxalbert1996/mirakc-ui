@@ -1,5 +1,5 @@
 // Package i18n is the port of server/locales/i18n.ts: the server-side
-// display strings (ntfy/Discord notification text), resolved with a
+// display strings (Discord notification text), resolved with a
 // dotted-key t() that mirrors i18next behavior.
 //
 // The Deno server loads a TS module (server/locales/ja-JP); this port

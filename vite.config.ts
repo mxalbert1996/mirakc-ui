@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import svgr from "vite-plugin-svgr";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
+import { css, cssTarget } from "./vite.css.ts";
 
 // Vite does not populate process.env from .env; the dev proxy and allowed
 // hosts must be resolved through loadEnv so the root .env (see .env.example)
@@ -35,9 +36,11 @@ export default defineConfig(({ mode }) => {
     // コンテナ(root)生成の .vite がホスト(非 root)の vite と衝突して EACCES で落ちる。
     // node_modules は devcontainer では named volume なのでコンテナ/ホストで分離される。
     cacheDir: "../node_modules/.vite",
+    css,
     build: {
       outDir: "dist",
       emptyOutDir: true,
+      cssTarget,
     },
     server: {
       // devcontainer / リモートホスト経由のアクセスを許可する (旧 compose の
@@ -57,9 +60,8 @@ export default defineConfig(({ mode }) => {
       svgr(),
       // tanstackRouter は react() より前に置く必要がある。
       // root を "client" にしているため、各パスは root(client) 基準で解決される。
-      // Deno は import に拡張子を要求するため、生成される routeTree.gen.ts の
-      // import にも .tsx を付与する。Node/Vite では必須ではないが、拡張付きのまま
-      // でも問題なく動作するため従来の生成物と同じ形を保つ。
+      // Node/Vite では必須ではないが、拡張付きのままでも問題なく動作するため
+      // 従来の生成物と同じ形を保つ。
       tanstackRouter({
         target: "react",
         autoCodeSplitting: true,

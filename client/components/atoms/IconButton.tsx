@@ -1,26 +1,37 @@
 import type { ComponentProps } from "react";
 import Icon from "./Icon.tsx";
-import styles from "./IconButton.module.css";
+import type { IconName } from "./icons.ts";
+import { iconButtonClassName } from "./iconButtonClassName.ts";
 
 type Props = Omit<ComponentProps<"button">, "children"> & {
-  /** Material Symbols のアイコン名。 */
-  icon: string;
+  /** Lucide のアイコン名。 */
+  icon: IconName;
   /** アクセシブルなラベル (aria-label)。 */
   label: string;
-  /** アイコンサイズ (px)。 */
-  size?: number;
+  /** 見た目の種類。plain は枠なし、line は枠つき。 */
+  variant?: "plain" | "line";
+  /** 削除などの破壊的な操作。hover で赤くする。 */
+  danger?: boolean;
 };
 
-/** 枠付きの正方形アイコンボタン (ツールバー等)。 */
-export default function IconButton({ icon, label, size = 18, className, ...rest }: Props) {
+/** 正方形のアイコンボタン。アイコンは 20px 固定。 */
+export default function IconButton({
+  icon,
+  label,
+  variant = "plain",
+  danger = false,
+  className,
+  ...rest
+}: Props) {
   return (
     <button
       type="button"
-      className={`${styles.button} ${className ?? ""}`}
+      className={iconButtonClassName({ variant, danger, className })}
+      data-variant={variant}
       aria-label={label}
       {...rest}
     >
-      <Icon size={size}>{icon}</Icon>
+      <Icon name={icon} size={20} />
     </button>
   );
 }

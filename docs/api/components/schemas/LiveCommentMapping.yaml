@@ -5,7 +5,8 @@ description:
 required:
   - id
   - channel
-  - assignments
+  - source
+  - channelId
   - enabled
   - createdAt
 properties:
@@ -17,11 +18,17 @@ properties:
     type: string
     description: 対象チャンネルの Mirakurun channel (MirakurunChannel.channel)。
     example: "27"
-  assignments:
-    type: array
-    items:
-      $ref: ./LiveCommentAssignment.yaml
-    description: 取得元ごとの実況チャンネル ID の割り当て。
+  source:
+    type: string
+    enum:
+      - nicolive
+      - nx-jikkyo
+    description: コメントの取得元。
+    example: nx-jikkyo
+  channelId:
+    type: string
+    description: 取得元のチャンネル ID。nicolive は `ch` 始まり、nx-jikkyo は `jk` 始まり。
+    example: jk1
   enabled:
     type: boolean
     description: 有効か停止か。停止中はコメント解決の対象から外れる。

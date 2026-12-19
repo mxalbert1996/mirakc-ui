@@ -1,0 +1,63 @@
+@import url("../../../assets/styles/media.css");
+
+.box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-3);
+
+  @media (--mobile) {
+    background-color: var(--color-surface);
+    border-radius: 0;
+  }
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.caption {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.time {
+  font-variant-numeric: tabular-nums;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--font-size-heading);
+  font-weight: 700;
+  line-height: var(--line-height-title);
+  overflow-wrap: anywhere;
+}
+
+.description {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--color-text-dim);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+
+  @media (--mobile) {
+    display: none;
+  }
+}
+
+.empty {
+  margin: 0;
+  font-size: var(--font-size-body);
+  color: var(--color-text-dim);
+}

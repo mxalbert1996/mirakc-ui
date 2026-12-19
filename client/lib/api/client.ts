@@ -3,7 +3,7 @@ import createClient from "openapi-react-query";
 import type { paths } from "./schema.d.ts";
 
 /**
- * mirakc API クライアント。Hono サーバの `/api/mirakc` プロキシ経由で叩く
+ * mirakc API クライアント。Go サーバの `/api/mirakc` プロキシ経由で叩く
  * (CORS 回避)。openapi-fetch + 生成済み schema.d.ts により型安全。
  */
 export const fetchClient = createFetchClient<paths>({

@@ -1,10 +1,9 @@
-// Vitest stub for mpegts.js.
+// Vitest 用の mpegts.js スタブ。
 //
-// Player.tsx dynamically imports "mpegts.js". The real package pulls in
-// worker-bundling machinery that is irrelevant to tests, so the tests inject
-// a pending loader into Player and never execute it; vitest.config.ts aliases
-// the bare import to this local stub so module resolution still succeeds.
-// The stub is never expected to be called, hence minimal.
+// Player.tsx は `import("mpegts.js")` を動的 import する。テストでは Player に
+// ローダーを pending で注入して実行はさせないため、ブラウザ API に依存する本体の
+// 代わりにこのスタブへ alias する (vitest.config.ts の test.alias)。スタブの中身は
+// 呼ばれない想定なので最小限にする。
 export default {
   isSupported: () => false,
   createPlayer: () => ({}),

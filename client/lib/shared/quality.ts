@@ -1,9 +1,10 @@
 /**
- * Transcode quality presets for the watch menu and the URL query.
+ * トランスコードの画質プリセット定義。
  *
- * Client-side contract module. The Go server keeps its own copy of the same
- * preset values (transcode API / ffmpeg settings, covered by the Go tests),
- * so this list only needs to stay aligned with the Go implementation.
+ * client (画質メニュー / URL クエリ検証) と server (transcode API / ffmpeg 設定)
+ * の両方がここを単一ソースとして参照する。プリセットを増減する場合は
+ * encoder.ts の qualitySettings にも対応エントリを足すこと (Record<Quality, ...>
+ * なので型チェックで漏れは検出される)。
  */
 
 export const qualities = ["480p", "720p", "1080p"] as const;
@@ -12,7 +13,7 @@ export type Quality = (typeof qualities)[number];
 
 export const defaultQuality: Quality = "1080p";
 
-function isQuality(value: unknown): value is Quality {
+export function isQuality(value: unknown): value is Quality {
   return (qualities as readonly unknown[]).includes(value);
 }
 

@@ -1,301 +1,202 @@
+@import url("../../../assets/styles/media.css");
+
 .scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  background: var(--color-bg);
-}
+  scroll-padding-top: var(--head-height);
+  scroll-padding-right: var(--panel-inset, 0);
+  scroll-padding-left: var(--time-col);
+  background: var(--color-surface);
 
-.grid {
-  display: grid;
-  position: relative;
-  width: max-content;
-  min-width: 100%;
-  /*
-   * サービス 1 列の幅。grid-template-columns 自体 (列数) は Table.tsx が services 数に
-   * 応じて組み立て、1 列の幅にこの変数を参照する。PC は 20rem まで詰めて 1440px で
-   * 7 列弱が見えるようにし、モバイル (<=640px) では 17rem へ狭める。
-   */
-  --service-col: 20rem;
-  /* 見出し行の高さ。sticky の追従位置 (時刻ラベル / セル内容 / 列ガイド) が従う。 */
-  --grid-header-h: 6rem;
-}
+  /* 縦軸は時間に比例させる (中身が入らない番組の時間帯だけ伸びる)。1 時間の高さから 1 分の高さを出す。 */
+  --hour: 18rem;
+  --minute: calc(var(--hour) / 60);
+  --time-col: 4.8rem;
+  --head-height: 4.8rem;
+  --chip-height: 2rem;
+  --column-basis: 24rem;
 
-@container style(--is-mobile: true) {
-  .grid {
-    --service-col: 17rem;
+  @media (--mobile) {
+    --column-basis: 16.8rem;
   }
 }
 
-/* 左上の角 (時刻列ヘッダ)。 */
-.cornerHead {
-  grid-row: 1 / 2;
-  grid-column: 1 / 2;
-  position: sticky;
-  top: 0;
-  left: 0;
-  z-index: var(--z-index-grid-corner);
-  display: grid;
-  place-items: center;
-  height: var(--grid-header-h);
-  border-right: 1px solid var(--color-border);
-  background: var(--color-surface-glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--color-text-faint);
+.inner {
+  display: flex;
+  flex-direction: column;
+
+  /* 右の空きは、パネルが表の右端の列に重なっても、その列をスクロールで出せるようにする (--panel-inset はパネルを包む枠が決める)。
+   * 幅は transition させない。遷移させると、開いた直後の scrollIntoView が、まだ伸びていない幅に丸められて選んだセルまで寄らない。 */
+  width: calc(var(--time-col) + var(--services) * var(--column-basis) + var(--panel-inset, 0rem));
+  min-width: 100%;
 }
 
-/* サービス見出し (列ヘッダ)。クリックで視聴へ。 */
-.serviceHeader {
-  grid-row: 1 / 2;
+/* 局の見出しの行。上に貼り付く。 */
+.head {
   position: sticky;
   top: 0;
   z-index: var(--z-index-grid-header);
   display: flex;
-  flex-direction: column;
+  flex: none;
+  height: var(--head-height);
+  border-bottom: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+}
+
+/* 左上の角。見出しの行と時刻の列の両方に貼り付く。 */
+.corner {
+  position: sticky;
+  left: 0;
+  z-index: var(--z-index-grid-corner);
+  flex: none;
+  width: var(--time-col);
+  background: var(--color-surface);
+}
+
+.serviceHeader {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
   align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  height: var(--grid-header-h);
-  padding: 0.4rem;
-  border-right: 1px solid var(--color-border);
-  background: var(--color-surface-glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  text-decoration: none;
+  width: var(--column-basis);
+  min-width: 0;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border-left: 1px solid var(--color-gridline);
+  background: var(--color-surface);
   color: inherit;
-  cursor: pointer;
+  text-decoration: none;
 
   &:hover {
     background: var(--color-surface-2);
   }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+  }
+
+  @media (--mobile) {
+    gap: var(--space-1);
+    padding: 0 0 0 var(--space-2);
+  }
 }
 
-/* 番号チップ + 局名の 1 行。列をまたいで局名のベースラインが揃う。 */
-.serviceHeaderLine {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  max-width: 100%;
+.serviceName {
+  flex: 1 1 0;
   min-width: 0;
-}
-
-.serviceHeaderName {
-  font-size: 1.2rem;
+  overflow: hidden;
   font-weight: 600;
-  text-align: center;
-  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  @media (--mobile) {
+    font-size: var(--font-size-caption);
+  }
 }
 
-/* 列ガイド。見出し / 時刻列の border-right と同じ色で、その延長として全高に敷く。 */
-.columnGuide {
-  position: absolute;
-  top: var(--grid-header-h);
-  bottom: 0;
-  z-index: var(--z-index-grid-column-guide);
-  width: 1px;
-  background: var(--color-border);
+.serviceIcon {
+  display: flex;
+  flex: none;
+  color: var(--color-accent-ink);
+}
+
+/* 番組の本体。列・行は Table.tsx が決める (行は 1 分 = 1 行)。 */
+.body {
+  position: relative;
+  display: grid;
+}
+
+/* 列の左の線。全部の行にまたがる。 */
+.columnLine {
+  grid-row: 1 / -1;
+  border-left: 1px solid var(--color-gridline);
   pointer-events: none;
 }
 
-/*
- * ロゴ。Mirakurun のロゴ画像は背景 (白 / ブランド色) ごと不透明な絵柄なので、
- * 下地も余白も付けず絵柄自体を chip として見せる。高さだけ固定し、幅は縦横比の
- * まま (上限だけ決める) にして、モバイル列でも番号 + 局名と並ぶようにする。
- */
-.serviceLogo {
-  flex: none;
-  display: grid;
-  place-items: center;
-  max-width: 6.4rem;
+/* 1 時間ごとの罫線。その時間の行にまたがり、下端に線を引く。 */
+.hourRule {
+  grid-column: 2 / -1;
+  border-bottom: 1px solid var(--color-gridline);
+  pointer-events: none;
 }
 
-.serviceLogoImage {
-  display: block;
-  height: 2.4rem;
-  width: auto;
-  max-width: 100%;
-  object-fit: contain;
-  border-radius: 0.4rem;
-}
-
-/* 時刻列。 */
-.timeCell {
-  grid-column: 1 / 2;
+/* 時刻の目盛り。1 時間ぶんの行にまたがる。左に貼り付く。 */
+.hour {
   position: sticky;
   left: 0;
   z-index: var(--z-index-grid-time);
-  border-right: 1px solid var(--color-border);
-  border-top: 1px solid var(--color-gridline);
-  background: var(--color-surface-glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-}
-
-.timeNum {
-  position: sticky;
-  top: var(--grid-header-h);
-  display: block;
-  padding: 0.4rem 0;
-  text-align: center;
-  font-family: var(--font-family-mono);
-  font-weight: 600;
-  font-size: 1.6rem;
+  grid-column: 1;
+  padding-top: var(--space-1);
+  background: var(--color-surface);
   color: var(--color-text-dim);
+  font-family: var(--font-family-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-size-subheading);
+  text-align: center;
 }
 
-/* 番組ブロック (塗り + 左バー + 輪郭)。 */
-.programCell {
-  position: relative;
-  margin: 0;
-  padding: 0.4rem 0.8rem;
-  border: 1px solid transparent;
-  border-left: 4px solid transparent;
-  /*
-   * 輪郭。透明のままだと同ジャンルの番組が縦に連続したとき塗りが繋がり 1 本の
-   * 長い番組に見えるため、境界を常に 1px 見せる。色は .genre* が設定する color
-   * (ink) を薄く敷いた同系色で、セル自身の塗りの上に合成される。左バーは
-   * .genre* の border-left-color が後段で上書きする。
-   */
-  border-color: color-mix(in oklab, currentColor 18%, transparent);
-  border-radius: 0.4rem;
-  /*
-   * overflow: hidden ではなく clip。hidden はスクロールコンテナを生成し、
-   * 中の .programContent の sticky が外側 (.scroll) 基準で効かなくなる。
-   * clip はスクロールコンテナを作らずクリップだけ行うため、sticky 追従を保ちつつ
-   * 短い番組の内容はみ出しを抑えられる。
-   */
-  overflow: clip;
-  cursor: pointer;
-  transition:
-    box-shadow 0.12s,
-    filter 0.12s;
-
-  &:hover {
-    box-shadow: var(--shadow-prog-hover);
-    z-index: var(--z-index-grid-cell-hover);
-  }
-
-  &[data-mark="scheduled"],
-  &[data-mark="tracking"] {
-    box-shadow: inset 0 0 0 2px var(--color-ok);
-  }
-
-  &[data-mark="recording"] {
-    box-shadow: inset 0 0 0 2px var(--color-now);
-  }
-
-  &[data-mark="rescheduling"],
-  &[data-mark="failed"] {
-    box-shadow: inset 0 0 0 2px var(--color-warn);
-  }
-
-  &[data-mark="finished"] {
-    box-shadow: inset 0 0 0 2px var(--color-accent);
-  }
+/* 番組の枠。右と下は 2px、左は列の線 (1px) ぶんを足して 3px 空け、線から両側 2px にする。 */
+.slot {
+  display: flex;
+  flex-direction: column;
+  margin: 0 2px 2px 3px;
 }
 
-/*
- * セル内容。長尺番組をスクロールしてもタイトルが見えるよう sticky で追従させる。
- * top は sticky なヘッダ行 (--grid-header-h) の直下に合わせる。
- * 親 .programCell は overflow: clip (スクロールコンテナを作らない) なので、ここの
- * sticky は外側 .scroll を基準に効く。
- */
-.programContent {
-  position: sticky;
-  top: var(--grid-header-h);
-}
-
-/* ジャンル (塗り = fill, 左バー = strong, 文字 = ink)。 */
-.genreNews {
-  background: var(--color-genre-news-fill);
-  border-left-color: var(--color-genre-news-strong);
-  color: var(--color-genre-news-ink);
-}
-.genreSports {
-  background: var(--color-genre-sports-fill);
-  border-left-color: var(--color-genre-sports-strong);
-  color: var(--color-genre-sports-ink);
-}
-.genreWideshow {
-  background: var(--color-genre-wideshow-fill);
-  border-left-color: var(--color-genre-wideshow-strong);
-  color: var(--color-genre-wideshow-ink);
-}
-.genreDrama {
-  background: var(--color-genre-drama-fill);
-  border-left-color: var(--color-genre-drama-strong);
-  color: var(--color-genre-drama-ink);
-}
-.genreMusic {
-  background: var(--color-genre-music-fill);
-  border-left-color: var(--color-genre-music-strong);
-  color: var(--color-genre-music-ink);
-}
-.genreVariety {
-  background: var(--color-genre-variety-fill);
-  border-left-color: var(--color-genre-variety-strong);
-  color: var(--color-genre-variety-ink);
-}
-.genreMovie {
-  background: var(--color-genre-movie-fill);
-  border-left-color: var(--color-genre-movie-strong);
-  color: var(--color-genre-movie-ink);
-}
-.genreAnime {
-  background: var(--color-genre-anime-fill);
-  border-left-color: var(--color-genre-anime-strong);
-  color: var(--color-genre-anime-ink);
-}
-.genreDocumentary {
-  background: var(--color-genre-documentary-fill);
-  border-left-color: var(--color-genre-documentary-strong);
-  color: var(--color-genre-documentary-ink);
-}
-.genrePerformance {
-  background: var(--color-genre-performance-fill);
-  border-left-color: var(--color-genre-performance-strong);
-  color: var(--color-genre-performance-ink);
-}
-.genreEducation {
-  background: var(--color-genre-education-fill);
-  border-left-color: var(--color-genre-education-strong);
-  color: var(--color-genre-education-ink);
-}
-.genreWelfare {
-  background: var(--color-genre-welfare-fill);
-  border-left-color: var(--color-genre-welfare-strong);
-  color: var(--color-genre-welfare-ink);
-}
-.genreOther {
-  background: var(--color-genre-other-fill);
-  border-left-color: var(--color-genre-other-strong);
-  color: var(--color-genre-other-ink);
-}
-
-/* 現在時刻ライン。 */
+/* 線とチップは、現在の分の行に置く高さ 0 の要素にする。行の高さに寄与しないので、行を伸ばさない。 */
 .nowLine {
-  height: 0;
-  border-top: 1px solid var(--color-now);
-  align-self: start;
   z-index: var(--z-index-grid-now-line);
+  grid-column: 2 / -1;
+  align-self: start;
+  height: 0;
+
+  /* 行の上端から分の端数ぶん下げる。 */
+  transform: translateY(calc(var(--minute) * var(--now-offset)));
+  pointer-events: none;
+
+  /* 線の太さは 2px で、中心を位置に合わせる。 */
+  &::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    right: 0;
+    left: 0;
+    height: 2px;
+    background: var(--color-now);
+  }
+}
+
+/* 時刻の列に貼り付く高さ 0 の要素。 */
+.nowChip {
+  position: sticky;
+  left: 0;
+  z-index: calc(var(--z-index-grid-time) + 1);
+  grid-column: 1;
+  align-self: start;
+  height: 0;
   pointer-events: none;
 }
 
-.nowChip {
-  justify-self: center;
-  align-self: start;
-  z-index: var(--z-index-grid-now-chip);
-  margin-top: -0.7rem;
-  padding: 0 0.2rem;
-  border-radius: 0.4rem;
-  text-align: center;
+/* 縦の中央を線に合わせ、表の上端と下端の外には出さない (行が伸びる場合に備え、行数ぶんの最小の高さで収める)。 */
+.nowChipLabel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--chip-height);
+  transform: translateY(
+    clamp(
+      calc(var(--minute) * var(--now-above) * -1),
+      calc(var(--minute) * var(--now-offset) - var(--chip-height) / 2),
+      calc(var(--minute) * var(--now-below) - var(--chip-height))
+    )
+  );
+  border-radius: var(--radius-1);
+  background: var(--color-now);
+  color: var(--color-on-now);
   font-family: var(--font-family-mono);
-  font-weight: 700;
-  font-size: 1rem;
-  line-height: 1.4;
-  color: var(--color-now);
-  background: var(--color-surface);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-size-caption);
+  line-height: var(--chip-height);
+  text-align: center;
 }

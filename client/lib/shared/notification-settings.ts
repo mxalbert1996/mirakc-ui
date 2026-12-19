@@ -1,82 +1,77 @@
 /**
- * ntfy / Discord notification settings: event toggle keys and URL checks.
+ * Discord 通知設定の型・バリデーション・URL ヘルパ。
  *
- * Client-side contract module. The Go server (server-go/internal/settings)
- * implements the same contract from the same docs/api OpenAPI; drift is
- * caught by the CI schema regen and the Go tests. Persistence, merging and
- * request validation are server-side concerns — this module keeps what the
- * notification form uses: the toggle keys (display order) and the
- * destination URL format checks that gate the test buttons and save state.
+ * ランタイム固有の API に依存しない純粋モジュールで、server (API・通知送信) と
+ * client (フォーム検証・テストボタン活性判定) の両方から runtime import
+ * される (client/lib/shared/keyword-rules.ts と同じ共有パターン)。永続化は
+ * server/store/notification-settings.ts (SQLite) が担う。
  */
+import * as v from "valibot";
+import {
+  isValidDiscordWebhookUrl,
+  NOTIFICATION_EVENT_KEYS,
+  notificationSettingsSchema,
+} from "./schemas/notification-settings.ts";
 
-/**
- * 通知イベントのトグルキー (表示順)。
- * 録画登録 → 開始 → 終了 → 失敗 → 削除。
- */
-export const NOTIFICATION_EVENT_KEYS = [
-  "onSchedule",
-  "onStart",
-  "onEnd",
-  "onFail",
-  "onRemove",
-] as const;
+export { isValidDiscordWebhookUrl, NOTIFICATION_EVENT_KEYS };
 
 export type NotificationEventKey = (typeof NOTIFICATION_EVENT_KEYS)[number];
 
 /**
- * ntfy のトピック URL を base とトピックに分解する。分解できなければ
- * null (isValidNtfyUrl の判定で使う)。
+ * 通知設定。schemas/notification-settings.ts の valibot スキーマを型の
+ * 単一ソースとする。通知先 (Discord の discordWebhookUrl) と onSchedule /
+ * onStart / onEnd / onFail / onRemove のトグルを持つ。
  */
-function splitNtfyUrl(url: string): { base: string; topic: string } | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return null;
-  }
+export type NotificationSettings = v.InferOutput<typeof notificationSettingsSchema>;
 
-  const segments = parsed.pathname.split("/").filter((s) => s !== "");
-  const topic = segments.pop();
-  if (topic === undefined) {
+/** 未保存時の既定値。通知はすべて無効。 */
+export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  discordWebhookUrl: "",
+  onSchedule: false,
+  onStart: false,
+  onEnd: false,
+  onFail: false,
+  onRemove: false,
+};
+
+/**
+ * KV 等から読んだ値を正規化する。トグル追加前 (onStart / onEnd のみ) や
+ * discordWebhookUrl 無しの旧形状は既定値で補完し、保存済み設定を壊さない。
+ * 旧形状の url / token は読み捨てる。形が不正なら null。
+ */
+export function normalizeNotificationSettings(value: unknown): NotificationSettings | null {
+  if (typeof value !== "object" || value === null) {
     return null;
   }
-  const basePath = segments.length > 0 ? `/${segments.join("/")}` : "";
-  return { base: `${parsed.origin}${basePath}`, topic };
-}
-
-/** http(s) かつトピック (非空の最終 path セグメント) を持つ URL か。 */
-export function isValidNtfyUrl(url: string): boolean {
-  return splitNtfyUrl(url) !== null;
+  const settings = value as Record<string, unknown>;
+  if (settings.discordWebhookUrl !== undefined && typeof settings.discordWebhookUrl !== "string") {
+    return null;
+  }
+  for (const key of NOTIFICATION_EVENT_KEYS) {
+    if (settings[key] !== undefined && typeof settings[key] !== "boolean") {
+      return null;
+    }
+  }
+  return {
+    ...DEFAULT_NOTIFICATION_SETTINGS,
+    discordWebhookUrl:
+      typeof settings.discordWebhookUrl === "string" ? settings.discordWebhookUrl : "",
+    ...Object.fromEntries(
+      NOTIFICATION_EVENT_KEYS.filter((key) => typeof settings[key] === "boolean").map((key) => [
+        key,
+        settings[key],
+      ]),
+    ),
+  };
 }
 
 /**
- * Discord の Incoming Webhook URL か。`https` かつ host が discord(app).com 系
- * (ptb. / canary. サブドメイン含む)、path が `/api[/vN]/webhooks/{id}/{token}`
- * 形式かを緩く判定する。クライアントのフォーム検証で使うため厳密検証はせず、
- * 明らかな誤入力 (別サービスの URL・トピック欠落) の保存を防ぐ程度に留める。
+ * イベント `key` のトグルが有効で、かつ妥当な Discord Webhook URL があるか。送信側 (notifyIfEnabled・SSE
+ * ハンドラ) の発火判定を 1 箇所に集約する。
  */
-export function isValidDiscordWebhookUrl(url: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== "https:") {
-    return false;
-  }
-  const host = parsed.hostname;
-  const hostOk =
-    host === "discord.com" ||
-    host === "discordapp.com" ||
-    host.endsWith(".discord.com") ||
-    host.endsWith(".discordapp.com");
-  if (!hostOk) {
-    return false;
-  }
-  const path = parsed.pathname.replace(/\/$/, "");
-  return /^\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w-]+$/.test(path);
+export function hasEnabledDestination(
+  settings: NotificationSettings,
+  key: NotificationEventKey,
+): boolean {
+  return settings[key] && isValidDiscordWebhookUrl(settings.discordWebhookUrl);
 }

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   dateOf,
+  formatDayTimeRange,
   formatH,
   formatHm,
   formatMd,
-  formatMdHm,
   formatMdZoned,
+  formatMonthDayWeekday,
   formatWeekday,
   formatWeekdayZoned,
   formatYmdHms,
@@ -13,9 +14,9 @@ import {
   localEndOfDay,
   localStartOfDay,
   nowEpochMs,
+  programProgress,
   nowZoned,
   startOfHourEpochMs,
-  weekdayIndexZoned,
   zonedFromEpochMs,
 } from "./datetime.ts";
 import { locale } from "../locales/i18n.ts";
@@ -40,12 +41,33 @@ describe("datetime (epoch ms 入力)", () => {
     expect(formatMd(ms)).toMatch(/^\d{1,2}\/\d{1,2}$/);
   });
 
-  it("formatMdHm は M/d H:mm", () => {
-    expect(formatMdHm(ms)).toMatch(/^\d{1,2}\/\d{1,2} \d{1,2}:\d{2}$/);
-  });
-
   it("formatWeekday はロケールの曜日短縮名（Intl と一致）", () => {
     expect(formatWeekday(ms)).toBe(zoned.toLocaleString(locale, { weekday: "short" }));
+  });
+
+  it("formatMonthDayWeekday はロケールの月日と曜日（Intl と一致）", () => {
+    expect(formatMonthDayWeekday(ms)).toBe(
+      zoned.toLocaleString(locale, { month: "long", day: "numeric", weekday: "short" }),
+    );
+    expect(formatMonthDayWeekday(ms)).toContain(String(zoned.day));
+  });
+
+  it("formatDayTimeRange は同じ日なら今日の表記、別の日なら M/d(曜) の表記", () => {
+    const start = zoned.with({ hour: 20, minute: 0, second: 0 }).epochMilliseconds;
+    const end = start + 54 * 60 * 1000;
+    const today = formatDayTimeRange(start, end, start - HOUR, "今日");
+    expect(today).toBe(`今日 ${formatHm(start)} – ${formatHm(end)}`);
+
+    const other = formatDayTimeRange(start, end, start - 48 * HOUR, "今日");
+    expect(other).toBe(
+      `${formatMd(start)}(${formatWeekday(start)}) ${formatHm(start)} – ${formatHm(end)}`,
+    );
+  });
+
+  it("formatDayTimeRange は日をまたいでも終了を実時刻で出す", () => {
+    const start = zoned.with({ hour: 23, minute: 30, second: 0 }).epochMilliseconds;
+    const end = start + HOUR;
+    expect(formatDayTimeRange(start, end, start, "今日")).toBe("今日 23:30 – 0:30");
   });
 
   it("nowEpochMs は正の数を返す", () => {
@@ -68,13 +90,6 @@ describe("datetime (ZonedDateTime 入力)", () => {
   it("formatMdZoned は M/d", () => {
     const z = Temporal.ZonedDateTime.from(`2026-03-09T12:00:00[${tz}]`);
     expect(formatMdZoned(z)).toBe("3/9");
-  });
-
-  it("weekdayIndexZoned は 日=0..土=6（dayOfWeek=7 の日曜が 0）", () => {
-    const sunday = Temporal.ZonedDateTime.from(`2026-03-08T00:00:00[${tz}]`);
-    const monday = Temporal.ZonedDateTime.from(`2026-03-09T00:00:00[${tz}]`);
-    expect(weekdayIndexZoned(sunday)).toBe(0);
-    expect(weekdayIndexZoned(monday)).toBe(1);
   });
 
   it("formatWeekdayZoned はロケールの曜日短縮名（Intl と一致）", () => {
@@ -125,5 +140,20 @@ describe("datetime (日付文字列 ⇄ RFC 3339 日時)", () => {
     // RFC 3339 の絶対時刻として解釈できる。
     expect(Temporal.Instant.from(start)).toBeInstanceOf(Temporal.Instant);
     expect(Temporal.Instant.from(end)).toBeInstanceOf(Temporal.Instant);
+  });
+});
+
+describe("programProgress", () => {
+  const program = { startAt: 1000, duration: 400 };
+
+  it("開始前は 0、途中は経過の割合、終了後は 1", () => {
+    expect(programProgress(program, 500)).toBe(0);
+    expect(programProgress(program, 1200)).toBe(0.5);
+    expect(programProgress(program, 2000)).toBe(1);
+  });
+
+  it("長さが 0 以下なら 0", () => {
+    expect(programProgress({ startAt: 1000, duration: 0 }, 1200)).toBe(0);
+    expect(programProgress({ startAt: 1000, duration: -5 }, 1200)).toBe(0);
   });
 });

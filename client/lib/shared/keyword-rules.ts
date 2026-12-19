@@ -1,24 +1,24 @@
 /**
- * Keyword auto-recording rules: the rule type and the match predicate.
+ * キーワード自動録画ルールの型・バリデーション・一致判定。
  *
- * Client-side contract module. The Go server (server-go/internal/settings)
- * implements the same contract from the same docs/api OpenAPI components;
- * drift is caught by the CI schema regen and the Go tests. Persistence and
- * request validation are server-side concerns — this module keeps what the
- * client uses: the rule type (single-sourced from the generated component
- * schema), the match target, and the match logic shared by the rule
- * management UI and the keyword preview.
+ * ランタイム固有の API に依存しない純粋モジュールで、server (録画ジョブ・API) と
+ * client (一致プレビュー・件数表示) の両方から runtime import される
+ * (client/lib/shared/quality.ts と同じ共有パターン)。永続化は
+ * server/store/keyword-rules.ts (SQLite) が担う。
  */
-import type { FromSchema } from "json-schema-to-ts";
-import type { internalSchemas } from "../api/internal-schemas.ts";
+import * as v from "valibot";
+import { keywordRuleSchema, storedKeywordRuleSchema, toInstant } from "./schemas/keyword-rules.ts";
 
 /**
- * キーワード自動録画のルール。docs/api の OpenAPI から生成した component
- * schema (internal-schemas.ts) を型の単一ソースとする。
+ * キーワード自動録画のルール。schemas/keyword-rules.ts の valibot スキーマを
+ * 型の単一ソースとする。
  * (id / keyword / channels / genres / enabled / createdAt を持ち、
  * from / to は任意。)
  */
-export type KeywordRule = FromSchema<(typeof internalSchemas)["KeywordRule"]>;
+export type KeywordRule = v.InferOutput<typeof keywordRuleSchema>;
+
+/** ルールの登録・更新入力 (id / createdAt を除く)。 */
+export type KeywordRuleInput = Omit<KeywordRule, "id" | "createdAt">;
 
 /** 一致判定の対象となる番組情報 (MirakurunProgram のサブセット)。 */
 export type KeywordRuleTarget = {
@@ -34,13 +34,26 @@ export type KeywordRuleTarget = {
   genres: number[];
 };
 
-/** RFC 3339 日時文字列を Temporal.Instant にする。不正なら null (オフセット必須)。 */
-function toInstant(value: string): Temporal.Instant | null {
-  try {
-    return Temporal.Instant.from(value);
-  } catch {
-    return null;
+/**
+ * KV から読み戻した値が KeywordRule か。型の単一ソースである valibot スキーマで
+ * 検証し (id の uuid と from / to の date-time も見る)、さらに from / to が在れば
+ * Temporal で解釈できることまで見る。スキーマの date-time は正規表現だけの検査で、
+ * 実在しない日付等を通すため。解釈できない値を残すと matchesKeywordRule が期間の
+ * 判定を飛ばし、全期間の番組に一致する。読み戻しは寛容で、未知キーを許す。
+ * undefined 値のキーは optional として通る。
+ * keyword の非空と from <= to は入力スキーマ (keywordRuleInputSchema) の責務で、
+ * ここでは見ない。
+ */
+export function isKeywordRule(value: unknown): value is KeywordRule {
+  if (!v.is(storedKeywordRuleSchema, value)) {
+    return false;
   }
+  for (const dt of [value.from, value.to]) {
+    if (dt !== undefined && toInstant(dt) === null) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**

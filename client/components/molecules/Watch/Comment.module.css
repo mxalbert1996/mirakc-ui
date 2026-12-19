@@ -1,24 +1,24 @@
-/* design .cmt — 実況コメント 1 行 */
+/* 実況コメント 1 行 */
 .comment {
   display: grid;
+
   /* 時刻列 | 本文領域。本文が長くても時刻列を巻き込んで折り返さない */
   grid-template-columns: auto 1fr;
-  column-gap: 0.8rem;
+  column-gap: var(--space-2);
   align-items: baseline;
-  padding: 0.4rem 0.8rem;
-  border-radius: 0.8rem;
-  font-size: 1.6rem;
+  padding: var(--space-1) var(--space-4);
+  font-size: var(--font-size-subheading);
   line-height: 1.5;
 
-  /* design .cmt.me — 自分の投稿は accent 薄塗り */
+  /* 自分の投稿は accent 薄塗り */
   &.me {
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   }
 
   .time {
-    font-family: var(--font-family-mono);
-    font-size: 1.2rem;
-    color: var(--color-text-faint);
+    font-variant-numeric: tabular-nums;
+    font-size: var(--font-size-caption);
+    color: var(--color-text-dim);
   }
 
   .body {
@@ -26,50 +26,59 @@
     min-width: 0;
   }
 
-  /* design .cmt-src — 取得元バッジ (色は --source-color をインラインで注入) */
+  /* 取得元ごとの色 (--source-color をインラインで注入)。文字は地の上で
+     対比 5:1 以上になるよう --color-text へ寄せる (ライト 50%・ダーク 20%。
+     映像上は元の色) */
   .source {
     display: inline-block;
-    margin-right: 0.4rem;
-    padding: 1px 0.4rem;
-    border-radius: 0.4rem;
-    font-size: 0.9rem;
+    margin-right: var(--space-1);
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-1);
+    font-size: var(--font-size-caption);
     font-weight: 800;
     letter-spacing: 0.03rem;
     line-height: 1.6;
     vertical-align: middle;
     background: color-mix(in srgb, var(--source-color) 20%, transparent);
-    color: var(--source-color);
+    color: light-dark(
+      color-mix(in oklab, var(--source-color), var(--color-text) 50%),
+      color-mix(in oklab, var(--source-color), var(--color-text) 20%)
+    );
   }
 
   .name {
-    margin-right: 0.8rem;
-    font-size: 1.2rem;
+    margin-right: var(--space-2);
     font-weight: 700;
+    color: var(--color-text-dim);
   }
 
   .text {
     color: var(--color-text);
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
-  /* design .fs-comments .cmt — 映像上のオーバーレイ表示 (白文字 + 影) */
+  /* 映像上のオーバーレイ表示 (白文字 + 影)。余白・大きさ・並びはタブ側と同じ */
   &.onVideo {
     &.me {
-      background: rgba(255, 255, 255, 0.13);
+      background: color-mix(in srgb, var(--color-on-video) 13%, transparent);
     }
 
     .time {
-      color: rgba(255, 255, 255, 0.5);
+      color: color-mix(in srgb, var(--color-on-video) 50%, transparent);
+    }
+
+    .source {
+      color: var(--source-color);
     }
 
     .name {
-      filter: brightness(1.35) saturate(0.92);
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+      color: color-mix(in srgb, var(--color-on-video) 70%, transparent);
+      text-shadow: 0 1px 3px color-mix(in srgb, var(--color-video-bg) 60%, transparent);
     }
 
     .text {
-      color: #fff;
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+      color: var(--color-on-video);
+      text-shadow: 0 1px 4px color-mix(in srgb, var(--color-video-bg) 70%, transparent);
     }
   }
 }

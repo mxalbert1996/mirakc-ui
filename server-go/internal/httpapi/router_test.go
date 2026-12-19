@@ -49,6 +49,9 @@ func call(t *testing.T, method, url string, headers map[string]string, body stri
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	if body != "" && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, url, err)
@@ -143,7 +146,7 @@ func TestAuthOffFullSurface(t *testing.T) {
 			t.Fatalf("bad JSON = %d %q", res.StatusCode, body)
 		}
 		res, body = call(t, "POST", base+"/api/keyword-rules", nil, `{"keyword":"  "}`)
-		if res.StatusCode != 400 || !strings.Contains(body, "keyword must be a non-empty string") {
+		if res.StatusCode != 400 || !strings.Contains(body, "keyword: must be a non-empty string") {
 			t.Fatalf("blank keyword = %d %q", res.StatusCode, body)
 		}
 		res, body = call(t, "POST", base+"/api/keyword-rules", nil, `{"keyword":"x","genres":[99]}`)
@@ -154,18 +157,23 @@ func TestAuthOffFullSurface(t *testing.T) {
 
 	t.Run("live comment mappings CRUD", func(t *testing.T) {
 		res, body := call(t, "POST", base+"/api/live-comment-settings", nil,
-			`{"channel":"gr001","assignments":[{"source":"nicolive","channelId":"ch2641094"}]}`)
+			`{"channel":"gr001","source":"nicolive","channelId":"ch2641094"}`)
 		if res.StatusCode != 201 {
 			t.Fatalf("POST = %d %q", res.StatusCode, body)
 		}
 		mapping := jsonOf(t, body)
 		id, _ := mapping["id"].(string)
+		if mapping["source"] != "nicolive" || mapping["channelId"] != "ch2641094" {
+			t.Fatalf("mapping = %v", mapping)
+		}
 
-		res, body = call(t, "PUT", base+"/api/live-comment-settings/"+id, nil, `{"channel":"gr002"}`)
+		res, body = call(t, "PUT", base+"/api/live-comment-settings/"+id, nil,
+			`{"channel":"gr002","source":"nicolive","channelId":"ch2641094"}`)
 		if res.StatusCode != 200 || jsonOf(t, body)["channel"] != "gr002" {
 			t.Fatalf("PUT = %d %q", res.StatusCode, body)
 		}
-		res, body = call(t, "PUT", base+"/api/live-comment-settings/00000000-0000-4000-8000-000000000000", nil, `{"channel":"x"}`)
+		res, body = call(t, "PUT", base+"/api/live-comment-settings/00000000-0000-4000-8000-000000000000", nil,
+			`{"channel":"x","source":"nicolive","channelId":"ch1"}`)
 		if res.StatusCode != 404 || !strings.Contains(body, "mapping not found") {
 			t.Fatalf("PUT unknown = %d %q", res.StatusCode, body)
 		}
@@ -175,67 +183,74 @@ func TestAuthOffFullSurface(t *testing.T) {
 		}
 	})
 
-	t.Run("notification settings masking and merge", func(t *testing.T) {
+	t.Run("notification settings Discord-only round-trip", func(t *testing.T) {
 		res, body := call(t, "GET", base+"/api/notification-settings", nil, "")
 		if res.StatusCode != 200 {
 			t.Fatalf("GET = %d %q", res.StatusCode, body)
 		}
-		view := jsonOf(t, body)
-		if view["url"] != "" || view["tokenSet"] != false || view["onSchedule"] != false {
-			t.Fatalf("defaults view = %v", view)
-		}
-		if _, has := view["token"]; has {
-			t.Fatalf("view leaks token: %v", view)
+		defaults := jsonOf(t, body)
+		if defaults["discordWebhookUrl"] != "" || defaults["onSchedule"] != false {
+			t.Fatalf("defaults = %v", defaults)
 		}
 
+		webhook := "https://discord.com/api/webhooks/123/abc"
 		res, body = call(t, "PUT", base+"/api/notification-settings", nil,
-			`{"url":"https://ntfy.sh/topic","token":"tk_secret","onSchedule":true}`)
+			`{"discordWebhookUrl":"`+webhook+`","onSchedule":true}`)
 		if res.StatusCode != 200 {
 			t.Fatalf("PUT = %d %q", res.StatusCode, body)
 		}
-		view = jsonOf(t, body)
-		if view["tokenSet"] != true || view["discordWebhookUrlSet"] != false {
-			t.Fatalf("view after PUT = %v", view)
-		}
-		if _, has := view["token"]; has {
-			t.Fatalf("PUT response leaks token: %v", view)
+		saved := jsonOf(t, body)
+		if saved["discordWebhookUrl"] != webhook || saved["onSchedule"] != true || saved["onEnd"] != false {
+			t.Fatalf("saved = %v", saved)
 		}
 
-		// The store keeps the secret even though no response shows it.
 		raw, found, err := st.GetSingleton(store.ColNotification)
-		if err != nil || !found || !strings.Contains(string(raw), "tk_secret") {
+		if err != nil || !found || !strings.Contains(string(raw), webhook) {
 			t.Fatalf("stored settings = %q found=%v err=%v", raw, found, err)
 		}
 
-		// Absent/empty secret keeps the stored value; explicit null clears.
-		res, body = call(t, "PUT", base+"/api/notification-settings", nil,
-			`{"url":"https://ntfy.sh/topic","onSchedule":true}`)
-		if res.StatusCode != 200 || jsonOf(t, body)["tokenSet"] != true {
-			t.Fatalf("keep-on-absent = %d %q", res.StatusCode, body)
-		}
-		res, body = call(t, "PUT", base+"/api/notification-settings", nil,
-			`{"url":"","token":null,"onSchedule":false}`)
-		if res.StatusCode != 200 || jsonOf(t, body)["tokenSet"] != false {
-			t.Fatalf("null-clear = %d %q", res.StatusCode, body)
+		res, body = call(t, "GET", base+"/api/notification-settings", nil, "")
+		if res.StatusCode != 200 || jsonOf(t, body)["discordWebhookUrl"] != webhook {
+			t.Fatalf("GET after PUT = %d %q", res.StatusCode, body)
 		}
 
-		// Destination-required fires on the MERGED value.
 		res, body = call(t, "PUT", base+"/api/notification-settings", nil,
-			`{"url":"","onStart":true}`)
-		if res.StatusCode != 400 || !strings.Contains(body, "destination") {
+			`{"onStart":true}`)
+		if res.StatusCode != 400 || !strings.Contains(body, "discordWebhookUrl") {
 			t.Fatalf("destination check = %d %q", res.StatusCode, body)
+		}
+		res, body = call(t, "PUT", base+"/api/notification-settings", nil,
+			`{"discordWebhookUrl":"https://example.com/hook"}`)
+		if res.StatusCode != 400 || !strings.Contains(body, "discordWebhookUrl: must be a Discord webhook URL") {
+			t.Fatalf("webhook validation = %d %q", res.StatusCode, body)
 		}
 	})
 
 	t.Run("test send validation", func(t *testing.T) {
-		res, body := call(t, "POST", base+"/api/notification-settings/test/ntfy", nil, `{}`)
-		if res.StatusCode != 400 || !strings.Contains(body, "url must be a http(s) URL with a topic") {
-			t.Fatalf("ntfy bad url = %d %q", res.StatusCode, body)
-		}
-		res, body = call(t, "POST", base+"/api/notification-settings/test/discord", nil,
+		res, body := call(t, "POST", base+"/api/notification-settings/test/discord", nil,
 			`{"webhookUrl":"https://example.com/hook"}`)
-		if res.StatusCode != 400 || !strings.Contains(body, "webhookUrl must be a Discord webhook URL") {
+		if res.StatusCode != 400 || !strings.Contains(body, "webhookUrl: must be a Discord webhook URL") {
 			t.Fatalf("discord bad url = %d %q", res.StatusCode, body)
+		}
+		res, _ = call(t, "POST", base+"/api/notification-settings/test/ntfy", nil, `{}`)
+		if res.StatusCode != 404 && res.StatusCode != 405 {
+			t.Fatalf("ntfy endpoint still mounted: %d", res.StatusCode)
+		}
+	})
+
+	t.Run("content-type required for JSON bodies", func(t *testing.T) {
+		req, err := http.NewRequest("POST", base+"/api/keyword-rules", strings.NewReader(`{"keyword":"x"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 400 || !strings.Contains(string(raw), "content-type must be application/json") {
+			t.Fatalf("missing content-type = %d %q", res.StatusCode, raw)
 		}
 	})
 

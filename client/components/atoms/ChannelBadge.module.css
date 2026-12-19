@@ -1,27 +1,57 @@
+/* 局番号もロゴも、同じ size で同じ幅と高さ (2:1。ロゴの画像は 72x36) の枠にする。 */
+.mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  overflow: hidden;
+  position: relative;
+}
+
 .badge {
-  display: inline-block;
-  color: #fff;
-  font-family: var(--font-family-mono);
+  color: var(--color-on-service);
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   letter-spacing: 0.03em;
-  line-height: 1.4;
+  line-height: 1;
   white-space: nowrap;
 }
 
-.xs {
-  font-size: 0.8rem;
-  padding: 0 0.8rem;
-  border-radius: 0.4rem;
+.number {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  overflow: hidden;
 }
 
+.logo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* sm・lg の寸法はデザインの局の印 (小・大) を 2:1 に揃えたもの。 */
 .sm {
-  font-size: 1.6rem;
-  padding: 0.4rem 0.8rem;
-  border-radius: 0.8rem;
+  width: 3.2rem;
+  height: 1.6rem;
+  font-size: var(--font-size-caption);
+  border-radius: var(--radius-1);
+}
+
+.lg {
+  width: 6.4rem;
+  height: 3.2rem;
+  font-size: var(--font-size-subheading);
+  border-radius: var(--radius-2);
 }
 
 .md {
-  font-size: 1.2rem;
-  padding: 0 0.8rem;
-  border-radius: 0.4rem;
+  width: 4.8rem;
+  height: 2.4rem;
+  font-size: var(--font-size-caption);
+  border-radius: var(--radius-1);
 }

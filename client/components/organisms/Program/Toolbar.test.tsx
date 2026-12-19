@@ -13,17 +13,15 @@ function setup(override: Partial<ComponentProps<typeof ProgramToolbar>> = {}) {
     onChangeDate: vi.fn(),
     channelType: "GR" as const,
     onChangeChannelType: vi.fn(),
-    onOpenSearch: vi.fn(),
-    onOpenWatch: vi.fn(),
-    onOpenSettings: vi.fn(),
-    now: today,
+    onNow: vi.fn(),
+    currentEpochMs: today.epochMilliseconds,
     ...override,
   };
   return { ...render(<ProgramToolbar {...props} />), props };
 }
 
 describe("ProgramToolbar", () => {
-  it("日付ナビ・channel type タブ・検索トリガを内包する", () => {
+  it("日付ナビ・channel type タブを内包する", () => {
     setup();
     // DatePicker
     expect(screen.getByLabelText(t("program.toolbar.prevDay"))).toBeTruthy();
@@ -32,22 +30,17 @@ describe("ProgramToolbar", () => {
     for (const id of CHANNEL_TYPES) {
       expect(screen.getByText(channelTypeLabel(id))).toBeTruthy();
     }
-    // SearchTrigger
-    expect(screen.getByText(t("program.toolbar.search"))).toBeTruthy();
-    // 視聴画面への live_tv / 設定ポータルへの歯車
-    expect(screen.getByLabelText(t("watch.open"))).toBeTruthy();
-    expect(screen.getByLabelText(t("settings.open"))).toBeTruthy();
   });
 
   it("子コンポーネントのコールバックを props へ繋いでいる", () => {
     const { props } = setup();
-    fireEvent.click(screen.getByText(t("program.toolbar.search")));
-    expect(props.onOpenSearch).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByText(channelTypeLabel("BS")));
     expect(props.onChangeChannelType).toHaveBeenCalledWith("BS");
-    fireEvent.click(screen.getByLabelText(t("watch.open")));
-    expect(props.onOpenWatch).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByLabelText(t("settings.open")));
-    expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("「現在」を押すと onNow が呼ばれる", () => {
+    const { props } = setup();
+    fireEvent.click(screen.getByRole("button", { name: t("program.now") }));
+    expect(props.onNow).toHaveBeenCalledTimes(1);
   });
 });

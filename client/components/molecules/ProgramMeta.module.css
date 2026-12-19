@@ -1,0 +1,17 @@
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+}
+
+.service {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.time {
+  font-family: var(--font-family-mono);
+  font-variant-numeric: tabular-nums;
+}

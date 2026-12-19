@@ -7,7 +7,7 @@ import { localEndOfDay, localStartOfDay } from "../../../lib/datetime.ts";
 import { buildSamplePrograms, sampleChannelGroups, sampleServices } from "../../../lib/fixtures.ts";
 import { t } from "../../../locales/i18n.ts";
 
-const now = Date.UTC(2026, 5, 10, 12, 0, 0);
+const now = Temporal.Instant.from("2026-06-10T12:00:00Z").epochMilliseconds;
 // fixtures は base-30分 起点で番組を組む。全番組が未来になるよう base を未来へ。
 const programs = buildSamplePrograms(now + 60 * 60 * 1000);
 const upcoming = buildUpcoming(programs, sampleServices, now);
@@ -37,11 +37,36 @@ function submit(container: HTMLElement) {
 }
 
 describe("RuleFormModal", () => {
+  it("開くとキーワード欄にフォーカスが当たる", () => {
+    setup();
+    expect(document.activeElement).toBe(keywordInput());
+  });
+
   it("新規: キーワードが空なら保存できずプレビューは案内文", () => {
     setup();
     expect(screen.getByText(t("keyword.modal.titleNew"))).toBeTruthy();
     expect(saveButton().disabled).toBe(true);
     expect(screen.getByText(t("keyword.modal.preview.noKeyword"))).toBeTruthy();
+  });
+
+  it("新規: defaultKeyword を欄に入れ、プレビューを出し、保存できる", () => {
+    setup({ defaultKeyword: "ニュース" });
+    expect(keywordInput().value).toBe("ニュース");
+    expect(screen.getByText(t("keyword.modal.preview.count", { count: 2 }))).toBeTruthy();
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  it("編集: initial があれば defaultKeyword は使わない", () => {
+    const initial: KeywordRule = {
+      id: "a",
+      keyword: "ドラマ",
+      channels: [],
+      genres: [],
+      enabled: true,
+      createdAt: 0,
+    };
+    setup({ initial, defaultKeyword: "ニュース" });
+    expect(keywordInput().value).toBe("ドラマ");
   });
 
   it("キーワード入力で一致プレビューが出る", () => {
@@ -94,6 +119,23 @@ describe("RuleFormModal", () => {
     expect(saveButton().disabled).toBe(true);
   });
 
+  it("期間が不正のとき、終了日の入力の説明がエラー文になる", () => {
+    setup();
+    fireEvent.change(screen.getByLabelText(t("keyword.modal.from")), {
+      target: { value: "2026-06-20" },
+    });
+    fireEvent.change(screen.getByLabelText(t("keyword.modal.to")), {
+      target: { value: "2026-06-10" },
+    });
+    const describedBy = screen
+      .getByLabelText(t("keyword.modal.to"))
+      .getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy ?? "")?.textContent).toBe(
+      t("keyword.modal.periodError"),
+    );
+  });
+
   it("送信で正規化済みの入力を onSave に渡す", async () => {
     const { props, container } = setup();
     fireEvent.change(keywordInput(), { target: { value: "  ニュース  " } });
@@ -129,7 +171,7 @@ describe("RuleFormModal", () => {
 
     expect(screen.getByText(t("keyword.modal.titleEdit"))).toBeTruthy();
     expect(keywordInput().value).toBe("ドラマ");
-    expect(screen.getByText(t("keyword.modal.saveEdit"))).toBeTruthy();
+    expect(saveButton()).toBeTruthy();
 
     submit(container);
     // form.handleSubmit は非同期のため onSave 呼び出しを待つ。
@@ -143,5 +185,70 @@ describe("RuleFormModal", () => {
         enabled: false,
       }),
     );
+  });
+
+  it("error を渡すとフッタの上に alert で出し、渡さなければ出さない", () => {
+    const { rerender, props } = setup({ defaultKeyword: "ニュース" });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    rerender(<RuleFormModal {...props} defaultKeyword="ニュース" error="保存できませんでした" />);
+    expect(screen.getByRole("alert").textContent).toBe("保存できませんでした");
+    // 失敗しても入力は残る。
+    expect(keywordInput().value).toBe("ニュース");
+  });
+
+  it("保存中は保存を押せず、送信しても onSave を呼ばない", async () => {
+    const { props, container } = setup({ defaultKeyword: "ニュース", busy: true });
+    expect(saveButton().disabled).toBe(true);
+    submit(container);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(props.onSave).not.toHaveBeenCalled();
+  });
+
+  it("チャンネルを選ぶと選択解除が出て、押すと外れる", () => {
+    setup({ defaultKeyword: "ニュース" });
+    const clearChannels = {
+      name: t("keyword.modal.clearSelectionOf", { label: t("keyword.modal.channels") }),
+    };
+    expect(screen.queryByRole("button", clearChannels)).toBeNull();
+    fireEvent.click(screen.getByText("BS NHK"));
+    fireEvent.click(screen.getByRole("button", clearChannels));
+    expect(screen.getByText("ニュース７")).toBeTruthy();
+  });
+
+  it("チャンネルとジャンルの選択解除は欄ごとの名前で引け、押した欄だけが外れる", () => {
+    setup({ defaultKeyword: "ニュース" });
+    const clearChannels = {
+      name: t("keyword.modal.clearSelectionOf", { label: t("keyword.modal.channels") }),
+    };
+    const clearGenres = {
+      name: t("keyword.modal.clearSelectionOf", { label: t("keyword.modal.genres") }),
+    };
+    const channelChip = screen.getByText("BS NHK").closest("button")!;
+    const genreChip = screen.getByText(t("genre.news")).closest("button")!;
+    fireEvent.click(channelChip);
+    fireEvent.click(genreChip);
+    expect(screen.getAllByRole("button", clearChannels)).toHaveLength(1);
+    expect(screen.getAllByRole("button", clearGenres)).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", clearGenres));
+    expect(genreChip.getAttribute("aria-pressed")).toBe("false");
+    expect(channelChip.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", clearGenres)).toBeNull();
+
+    fireEvent.click(genreChip);
+    fireEvent.click(screen.getByRole("button", clearChannels));
+    expect(channelChip.getAttribute("aria-pressed")).toBe("false");
+    expect(genreChip.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("期間を入れるとクリアが出て、押すと両方の日付が空になる", () => {
+    setup();
+    fireEvent.change(screen.getByLabelText(t("keyword.modal.from")), {
+      target: { value: "2026-06-01" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: t("keyword.modal.clear") }));
+    expect((screen.getByLabelText(t("keyword.modal.from")) as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText(t("keyword.modal.to")) as HTMLInputElement).value).toBe("");
   });
 });

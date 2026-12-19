@@ -58,13 +58,12 @@ func TestLiveCommentMappingInputSchemaErrors(t *testing.T) {
 		want  string
 	}{
 		{"empty object", `{}`, `Instance does not have required property "channel".`},
-		{"channel number", `{"channel":1}`, `Property "channel" does not match schema.`},
-		{"assignments not array", `{"channel":"27","assignments":"x"}`, `Property "assignments" does not match schema.`},
-		{"assignment unknown source", `{"channel":"27","assignments":[{"source":"unknown","channelId":"ch1"}]}`, `Property "assignments" does not match schema.`},
-		{"assignment missing channelId", `{"channel":"27","assignments":[{"source":"nicolive"}]}`, `Property "assignments" does not match schema.`},
-		{"assignment channelId number", `{"channel":"27","assignments":[{"source":"nicolive","channelId":1}]}`, `Property "assignments" does not match schema.`},
-		{"enabled string", `{"channel":"27","enabled":"yes"}`, `Property "enabled" does not match schema.`},
-		{"unknown key", `{"channel":"27","extra":1}`, `Property "extra" does not match additional properties schema.`},
+		{"channel number", `{"channel":1,"source":"nicolive","channelId":"ch1"}`, `Property "channel" does not match schema.`},
+		{"source unknown", `{"channel":"27","source":"unknown","channelId":"ch1"}`, `Property "source" does not match schema.`},
+		{"missing channelId", `{"channel":"27","source":"nicolive"}`, `Instance does not have required property "channelId".`},
+		{"channelId number", `{"channel":"27","source":"nicolive","channelId":1}`, `Property "channelId" does not match schema.`},
+		{"enabled string", `{"channel":"27","source":"nicolive","channelId":"ch1","enabled":"yes"}`, `Property "enabled" does not match schema.`},
+		{"unknown key", `{"channel":"27","source":"nicolive","channelId":"ch1","extra":1}`, `Property "extra" does not match additional properties schema.`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,13 +87,10 @@ func TestNotificationSettingsSchemaErrors(t *testing.T) {
 		want  string
 	}{
 		{"null", `null`, `Instance type "null" is invalid. Expected "object".`},
-		{"empty object", `{}`, `Instance does not have required property "url".`},
-		{"url number", `{"url":1}`, `Property "url" does not match schema.`},
-		{"token number", `{"url":"","token":1}`, `Property "token" does not match schema.`},
-		{"onStart string", `{"url":"","token":"","onStart":"yes"}`, `Property "onStart" does not match schema.`},
-		{"onFail number", `{"url":"","token":"","onFail":1}`, `Property "onFail" does not match schema.`},
-		{"discordWebhookUrl number", `{"url":"","discordWebhookUrl":1}`, `Property "discordWebhookUrl" does not match schema.`},
-		{"unknown key", `{"url":"","extra":true}`, `Property "extra" does not match additional properties schema.`},
+		{"onStart string", `{"onStart":"yes"}`, `Property "onStart" does not match schema.`},
+		{"onFail number", `{"onFail":1}`, `Property "onFail" does not match schema.`},
+		{"discordWebhookUrl number", `{"discordWebhookUrl":1}`, `Property "discordWebhookUrl" does not match schema.`},
+		{"unknown key", `{"extra":true}`, `Property "extra" does not match additional properties schema.`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,7 +108,7 @@ func TestNotificationSettingsSchemaErrors(t *testing.T) {
 }
 
 func TestValidateSchemaNestedErrors(t *testing.T) {
-	value, err := decodeJSONValue([]byte(`{"url":"","token":1}`))
+	value, err := decodeJSONValue([]byte(`{"discordWebhookUrl":1}`))
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -121,11 +117,11 @@ func TestValidateSchemaNestedErrors(t *testing.T) {
 	if len(errs) != 2 {
 		t.Fatalf("got %d errors, want 2: %+v", len(errs), errs)
 	}
-	if errs[0].instanceLocation != "#" || errs[0].message != `Property "token" does not match schema.` {
+	if errs[0].instanceLocation != "#" || errs[0].message != `Property "discordWebhookUrl" does not match schema.` {
 		t.Fatalf("first error = %+v", errs[0])
 	}
-	if errs[1].instanceLocation != "#/token" ||
-		errs[1].message != `Instance type "number" is invalid. Expected "string", "null".` {
+	if errs[1].instanceLocation != "#/discordWebhookUrl" ||
+		errs[1].message != `Instance type "number" is invalid. Expected "string".` {
 		t.Fatalf("second error = %+v", errs[1])
 	}
 }
@@ -225,9 +221,9 @@ func TestNormalizeNotificationSettingsAcceptsRawMessage(t *testing.T) {
 	// GetSingleton returns json.RawMessage; its dynamic type does not
 	// match the []byte case of a type switch. This pin sits next to the
 	// fix so a regression cannot hide behind the integration suite.
-	raw := json.RawMessage(`{"url":"https://ntfy.sh/topic","token":"tk","discordWebhookUrl":"","onSchedule":true,"onStart":false,"onEnd":false,"onFail":false,"onRemove":false}`)
+	raw := json.RawMessage(`{"discordWebhookUrl":"https://discord.com/api/webhooks/1/tok","onSchedule":true,"onStart":false,"onEnd":false,"onFail":false,"onRemove":false}`)
 	s, ok := NormalizeNotificationSettings(raw)
-	if !ok || s.Token != "tk" || !s.OnSchedule {
+	if !ok || s.DiscordWebhookURL != "https://discord.com/api/webhooks/1/tok" || !s.OnSchedule {
 		t.Fatalf("NormalizeNotificationSettings(json.RawMessage) = %+v ok=%v", s, ok)
 	}
 }

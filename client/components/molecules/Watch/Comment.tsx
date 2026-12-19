@@ -10,15 +10,14 @@ type Props = {
   /** 映像上のオーバーレイ表示 (白文字 + 影。プレイヤーのコメント表示用)。 */
   onVideo?: boolean;
 
-  /** 取得元バッジを表示する (取得元が複数あるとき)。 */
+  /** 取得元バッジを表示する。 */
   showSource?: boolean;
 };
 
 /**
  * 実況コメント 1 行。時刻列と本文領域 (取得元バッジ + 投稿者名 + 本文) の
- * 2 カラム grid で、本文が長くても折り返しは本文領域の中に収まる。取得元
- * バッジは複数取得元のときのみ、投稿者名 (hue 色) は匿名なら出さない。
- * 自分の投稿は強調背景。
+ * 2 カラム grid で、本文が長くても折り返しは本文領域の中に収まる。投稿者名は
+ * 匿名なら出さない。自分の投稿は強調背景。取得元バッジは取得元ごとの色で描く。映像上 (onVideo) は本文・時刻・名前の色と影だけを映像の上で読める値に替え、並びと余白はタブ側と同じ。
  */
 export default function Comment({ comment, onVideo = false, showSource = false }: Props) {
   const classNames = [styles.comment, comment.me ? styles.me : "", onVideo ? styles.onVideo : ""]
@@ -31,20 +30,12 @@ export default function Comment({ comment, onVideo = false, showSource = false }
         {showSource && (
           <span
             className={styles.source}
-            style={
-              {
-                ["--source-color"]: COMMENT_SOURCE_COLOR[comment.source],
-              } as CSSProperties
-            }
+            style={{ ["--source-color"]: COMMENT_SOURCE_COLOR[comment.source] } as CSSProperties}
           >
             {commentSourceTag(comment.source)}
           </span>
         )}
-        {comment.name !== "" && (
-          <span className={styles.name} style={{ color: `oklch(0.62 0.16 ${comment.colorHue})` }}>
-            {comment.name}
-          </span>
-        )}
+        {comment.name !== "" && <span className={styles.name}>{comment.name}</span>}
         <span className={styles.text}>{comment.text}</span>
       </span>
     </div>

@@ -21,12 +21,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mxalbert1996/mirakc-ui/server-go/internal/serviceid"
 )
 
 const defaultKeepAlive = 30 * time.Second
-
-// maxSafeInteger mirrors Number.isSafeInteger's bound in comments.ts.
-const maxSafeInteger = int64(1)<<53 - 1
 
 // Deps are the handler's collaborators. APIURL == "" means MIRAKC_URL is
 // not set; zero Client/KeepAlive/Log fall back to http.DefaultClient,
@@ -171,11 +170,7 @@ func serviceID(r *http.Request) (int64, bool) {
 		}
 		v = segs[len(segs)-2]
 	}
-	id, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || id < -maxSafeInteger || id > maxSafeInteger {
-		return 0, false
-	}
-	return id, true
+	return serviceid.Parse(v)
 }
 
 // mirakcService is the subset of GET {apiURL}/services/{id} that

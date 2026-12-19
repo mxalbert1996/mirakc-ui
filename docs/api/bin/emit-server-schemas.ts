@@ -27,9 +27,9 @@ const header = `// This file was auto-generated from the OpenAPI definition in d
 //   npm --prefix ./docs/api run emit-server-schemas -- ../client/lib/api/internal-schemas.ts
 //   pnpm exec oxfmt client/lib/api/internal-schemas.ts
 //
-// docs/api の component schema (= JSON Schema)。クライアントはこれ 1 枚から
-// 型 (json-schema-to-ts の FromSchema) を得る (Go サーバの型は oapi-codegen が
-// 同じ docs/api から生成する)。
+// docs/api の component schema (= JSON Schema) の生成物。Go サーバの型は
+// oapi-codegen が同じ docs/api から生成し、クライアントのフォーム検証は
+// client/lib/shared/schemas/* の valibot スキーマを使う。
 `;
 
 const body = `export const internalSchemas = ${JSON.stringify(schemas, null, 2)} as const;\n`;

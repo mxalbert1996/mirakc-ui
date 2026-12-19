@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -251,4 +252,34 @@ func TestNxJikkyoContextCancelCleansUp(t *testing.T) {
 		}
 	}
 	assertNoGoroutineLeak(t, baseline)
+}
+
+func TestNxToCommentGeneratesContentIDsWhenNoIsMissing(t *testing.T) {
+	base := map[string]any{
+		"thread": "23320", "date": float64(1781401563), "date_usec": float64(1000),
+		"content": "a", "user_id": "u",
+	}
+	a, ok := nxToComment(base)
+	if !ok || !strings.HasPrefix(a.ID, "x:23320:1781401563.1000:u:a") {
+		t.Fatalf("missing-no id = %q ok=%v", a.ID, ok)
+	}
+	b := map[string]any{"thread": "23320", "date": float64(1781401563), "date_usec": float64(1000), "content": "b", "user_id": "u"}
+	a2, _ := nxToComment(base)
+	b2, _ := nxToComment(b)
+	if a2.ID == b2.ID {
+		t.Fatalf("distinct comments share id %q", a2.ID)
+	}
+	// Redelivery has the same id.
+	a3, _ := nxToComment(base)
+	if a2.ID != a3.ID {
+		t.Fatalf("redelivery id changed: %q vs %q", a2.ID, a3.ID)
+	}
+	withNo, _ := nxToComment(map[string]any{"thread": "23320", "no": float64(1), "date": float64(1781401563), "content": "c"})
+	if withNo.ID != "23320:1" {
+		t.Fatalf("numbered id = %q", withNo.ID)
+	}
+	noThread, _ := nxToComment(map[string]any{"no": float64(5), "date": float64(1781401564), "content": "c"})
+	if !strings.HasPrefix(noThread.ID, "x::1781401564.0::c") {
+		t.Fatalf("no-thread id = %q", noThread.ID)
+	}
 }

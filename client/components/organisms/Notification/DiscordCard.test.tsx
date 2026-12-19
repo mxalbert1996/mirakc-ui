@@ -6,13 +6,12 @@ import { t } from "../../../locales/i18n.ts";
 function setup(override: Partial<Parameters<typeof DiscordCard>[0]> = {}) {
   const props = {
     webhookUrl: "",
-    webhookUrlSet: false,
-    webhookUrlClearPending: false,
     testEnabled: false,
     testing: false,
+    saveEnabled: false,
     onChangeWebhookUrl: vi.fn(),
-    onToggleWebhookClear: vi.fn(),
     onTest: vi.fn(),
+    onSave: vi.fn(),
     ...override,
   };
   return { ...render(<DiscordCard {...props} />), props };
@@ -60,5 +59,17 @@ describe("DiscordCard", () => {
 
     setup({ testEnabled: true, testing: true });
     expect(screen.getByText(t("notification.discord.test")).closest("button")!.disabled).toBe(true);
+  });
+
+  it("保存ボタンは saveEnabled でのみ活性、クリックで onSave", () => {
+    const first = setup();
+    expect(screen.getByText(t("notification.save")).closest("button")!.disabled).toBe(true);
+    first.unmount();
+
+    const { props } = setup({ saveEnabled: true });
+    const button = screen.getByText(t("notification.save")).closest("button")!;
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    expect(props.onSave).toHaveBeenCalledTimes(1);
   });
 });

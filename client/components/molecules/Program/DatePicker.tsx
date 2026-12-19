@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import Button from "../../atoms/Button.tsx";
 import IconButton from "../../atoms/IconButton.tsx";
 import Icon from "../../atoms/Icon.tsx";
+import Menu from "../Menu.tsx";
 import {
   formatMdZoned,
   formatWeekdayZoned,
   isSameZonedDay,
-  nowZoned,
-  weekdayIndexZoned,
+  zonedFromEpochMs,
 } from "../../../lib/datetime.ts";
 import { t } from "../../../locales/i18n.ts";
 import styles from "./DatePicker.module.css";
@@ -19,10 +20,13 @@ type Props = {
   /** 日付を切り替える。 */
   onChangeDate: (date: Temporal.ZonedDateTime) => void;
 
-  /** 「今日」の基準時刻。ドロップダウンの起点に使う。テスト時に固定できるよう注入可能。 */
-  now?: Temporal.ZonedDateTime;
+  /**
+   * 現在時刻 (epoch ms)。データ源 (route) が注入する。「今日」の判定に使う。
+   * 選べる日の起点と、前日へ戻るボタンの無効化がこれに従う。
+   */
+  currentEpochMs: number;
 
-  /** ドロップダウンに並べる日数（今日からの日数）。 */
+  /** メニューに並べる日数（今日からの日数）。 */
   dayCount?: number;
 };
 
@@ -35,25 +39,19 @@ function buildDays(count: number, today: Temporal.ZonedDateTime): Temporal.Zoned
   return out;
 }
 
-/** 日曜=赤 / 土曜=青 の曜日色クラス。 */
-function dowClassName(date: Temporal.ZonedDateTime): string {
-  const day = weekdayIndexZoned(date);
-  if (day === 0) {
-    return styles.sun;
-  }
-  if (day === 6) {
-    return styles.sat;
-  }
-  return "";
+/** 「12/14(月)」の形。 */
+function formatDay(date: Temporal.ZonedDateTime): string {
+  return `${formatMdZoned(date)}(${formatWeekdayZoned(date)})`;
 }
 
 /**
  * 番組表ツールバーの日付ナビゲーション。前日/翌日ボタンと、今日起点の
- * ドロップダウンで表示対象日を切り替える。開閉状態は自身で持つ。
+ * メニューで表示対象日を切り替える。開閉状態は自身で持つ。
  */
 export default function ProgramDatePicker(props: Props) {
   const [open, setOpen] = useState(false);
-  const today = (props.now ?? nowZoned()).startOfDay();
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const today = zonedFromEpochMs(props.currentEpochMs).startOfDay();
   const days = buildDays(props.dayCount ?? 8, today);
   const last = days[days.length - 1];
   const targetDate = props.targetDate;
@@ -65,48 +63,51 @@ export default function ProgramDatePicker(props: Props) {
     props.onChangeDate(targetDate.startOfDay().add({ days: offset }));
   };
 
-  const pick = (date: Temporal.ZonedDateTime) => {
-    props.onChangeDate(date);
+  const pick = (key: string) => {
+    const date = days.find((d) => d.toString() === key);
+    if (date) {
+      props.onChangeDate(date);
+    }
     setOpen(false);
   };
 
   return (
     <div className={styles.dateSwitch}>
       <IconButton
-        icon="chevron_left"
+        icon="chevron-left"
+        variant="line"
         label={t("program.toolbar.prevDay")}
         disabled={isToday}
         onClick={() => shiftDay(-1)}
       />
       <div className={styles.datePick}>
-        <button type="button" className={styles.dateCur} onClick={() => setOpen((v) => !v)}>
-          <span className={dowClassName(targetDate)}>{formatMdZoned(targetDate)}</span>
-          <span className={dowClassName(targetDate)}>({formatWeekdayZoned(targetDate)})</span>
-          <Icon size={14}>expand_more</Icon>
-        </button>
-        {open && (
-          <div className={styles.dateMenu} onMouseLeave={() => setOpen(false)}>
-            {days.map((date) => (
-              <button
-                key={date.toString()}
-                type="button"
-                className={`${styles.dateOpt} ${
-                  isSameZonedDay(date, targetDate) ? styles.dateOptActive : ""
-                }`}
-                onClick={() => pick(date)}
-              >
-                <span>{formatMdZoned(date)}</span>
-                <span className={dowClassName(date)}>({formatWeekdayZoned(date)})</span>
-                {isSameZonedDay(date, today) && (
-                  <span className={styles.optToday}>{t("program.toolbar.today")}</span>
-                )}
-              </button>
-            ))}
-          </div>
-        )}
+        <Button
+          ref={anchorRef}
+          className={styles.dateCur}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {formatDay(targetDate)}
+          <Icon name="chevron-down" size={16} />
+        </Button>
+        <Menu
+          open={open}
+          onClose={() => setOpen(false)}
+          label={t("program.toolbar.pickDate")}
+          options={days.map((date) => ({
+            value: date.toString(),
+            label: formatDay(date),
+            caption: isSameZonedDay(date, today) ? t("program.toolbar.today") : undefined,
+          }))}
+          value={days.find((d) => isSameZonedDay(d, targetDate))?.toString() ?? ""}
+          onSelect={pick}
+          anchorRef={anchorRef}
+        />
       </div>
       <IconButton
-        icon="chevron_right"
+        icon="chevron-right"
+        variant="line"
         label={t("program.toolbar.nextDay")}
         disabled={isLast}
         onClick={() => shiftDay(1)}

@@ -9,18 +9,36 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
-// Defines values for LiveCommentAssignmentSource.
+// Defines values for LiveCommentMappingSource.
 const (
-	Nicolive LiveCommentAssignmentSource = "nicolive"
-	NxJikkyo LiveCommentAssignmentSource = "nx-jikkyo"
+	LiveCommentMappingSourceNicolive LiveCommentMappingSource = "nicolive"
+	LiveCommentMappingSourceNxJikkyo LiveCommentMappingSource = "nx-jikkyo"
 )
 
-// Valid indicates whether the value is a known member of the LiveCommentAssignmentSource enum.
-func (e LiveCommentAssignmentSource) Valid() bool {
+// Valid indicates whether the value is a known member of the LiveCommentMappingSource enum.
+func (e LiveCommentMappingSource) Valid() bool {
 	switch e {
-	case Nicolive:
+	case LiveCommentMappingSourceNicolive:
 		return true
-	case NxJikkyo:
+	case LiveCommentMappingSourceNxJikkyo:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LiveCommentMappingInputSource.
+const (
+	LiveCommentMappingInputSourceNicolive LiveCommentMappingInputSource = "nicolive"
+	LiveCommentMappingInputSourceNxJikkyo LiveCommentMappingInputSource = "nx-jikkyo"
+)
+
+// Valid indicates whether the value is a known member of the LiveCommentMappingInputSource enum.
+func (e LiveCommentMappingInputSource) Valid() bool {
+	switch e {
+	case LiveCommentMappingInputSourceNicolive:
+		return true
+	case LiveCommentMappingInputSourceNxJikkyo:
 		return true
 	default:
 		return false
@@ -153,29 +171,15 @@ type KeywordRuleInput struct {
 	To *time.Time `json:"to,omitempty"`
 }
 
-// LiveCommentAssignment 実況コメントの取得元への割り当て 1 件。
+// LiveCommentMapping 実況コメントの割り当て 1 件。
 //
-// 取得元 (ニコニコ実況/NX-Jikkyo) と、その取得元での実況チャンネル ID を対応づける。
-type LiveCommentAssignment struct {
-	// ChannelId 取得元のチャンネル ID。nicolive は `ch` 始まり、nx-jikkyo は `jk` 始まり。
-	ChannelId string `json:"channelId"`
-
-	// Source コメントの取得元。
-	Source LiveCommentAssignmentSource `json:"source"`
-}
-
-// LiveCommentAssignmentSource コメントの取得元。
-type LiveCommentAssignmentSource string
-
-// LiveCommentMapping 実況コメントの 1 チャンネル分の割り当て。
-//
-// mirakc のチャンネル (MirakurunChannel.channel) に対し、取得元ごとの実況チャンネル ID を対応づける。1 つのチャンネルに複数の取得元・ID を割り当てられる。チャンネル配下の全サービスでこの割り当てを使う。
+// mirakc のチャンネル (MirakurunChannel.channel) に対し、取得元とその取得元での実況チャンネル ID を 1 組対応づける。チャンネル配下の全サービスでこの割り当てを使う。同じチャンネルに別の取得元を割り当てるときは、別のエントリとして登録する。
 type LiveCommentMapping struct {
-	// Assignments 取得元ごとの実況チャンネル ID の割り当て。
-	Assignments []LiveCommentAssignment `json:"assignments"`
-
 	// Channel 対象チャンネルの Mirakurun channel (MirakurunChannel.channel)。
 	Channel string `json:"channel"`
+
+	// ChannelId 取得元のチャンネル ID。nicolive は `ch` 始まり、nx-jikkyo は `jk` 始まり。
+	ChannelId string `json:"channelId"`
 
 	// CreatedAt 登録日時。epoch ミリ秒。
 	CreatedAt int64 `json:"createdAt"`
@@ -185,29 +189,79 @@ type LiveCommentMapping struct {
 
 	// Id 割り当ての識別子。
 	Id openapi_types.UUID `json:"id"`
+
+	// Source コメントの取得元。
+	Source LiveCommentMappingSource `json:"source"`
 }
+
+// LiveCommentMappingSource コメントの取得元。
+type LiveCommentMappingSource string
 
 // LiveCommentMappingInput 実況コメント割り当ての登録および更新の入力。
 //
 // サーバが採番する `id` と `createdAt` を除いた項目で構成する。
 type LiveCommentMappingInput struct {
-	// Assignments 取得元ごとの実況チャンネル ID の割り当て。1 つのチャンネルに複数の取得元・ID を割り当ててよい。空配列または未指定は割り当て無しを表す。
-	Assignments *[]LiveCommentAssignment `json:"assignments,omitempty"`
-
-	// Channel 対象チャンネルの Mirakurun channel (MirakurunChannel.channel)。
+	// Channel 対象チャンネルの Mirakurun channel (MirakurunChannel.channel)。前後の空白は取り除き、空にはできない。
 	Channel string `json:"channel"`
+
+	// ChannelId 取得元のチャンネル ID。nicolive は `ch` 始まり、nx-jikkyo は `jk` 始まり。前後の空白は取り除き、取得元ごとの形式に合わない値は受け付けない。
+	ChannelId string `json:"channelId"`
 
 	// Enabled 有効か停止か。停止中はコメント解決の対象から外れる。未指定は有効。
 	Enabled *bool `json:"enabled,omitempty"`
+
+	// Source コメントの取得元。
+	Source LiveCommentMappingInputSource `json:"source"`
 }
 
-// NotificationSettings ntfy/Discord への録画イベント通知の設定 (保存 API の入力)。
+// LiveCommentMappingInputSource コメントの取得元。
+type LiveCommentMappingInputSource string
+
+// NotificationSettings Discord への録画イベント通知の設定。
 //
-// `token` と `discordWebhookUrl` は書き込み専用の秘密情報で、応答には値を出さない。未指定または空文字なら保存済みの値を保持し、非空文字なら置き換え、明示的な `null` なら空にする。
-//
-// 各イベントのトグルが 1 つでも有効な場合は、通知先 (ntfy の `url` または Discord の `discordWebhookUrl`) の少なくとも一方が必須となる。
+// 各イベントのトグルが 1 つでも有効な場合は、`discordWebhookUrl` が必須となる。
 type NotificationSettings struct {
-	// DiscordWebhookUrl 通知先 Discord の Incoming Webhook URL。書き込み専用で、未指定または空文字は保存済みの値を保持し、非空文字は置き換え、明示的な null は空にする。
+	// DiscordWebhookUrl 通知先 Discord の Incoming Webhook URL。空文字は Discord への通知を無効にすることを表す。
+	DiscordWebhookUrl string `json:"discordWebhookUrl"`
+
+	// OnEnd 録画終了を通知するか。
+	OnEnd bool `json:"onEnd"`
+
+	// OnFail 録画失敗を通知するか。
+	OnFail bool `json:"onFail"`
+
+	// OnRemove 録画予約の削除を通知するか。
+	OnRemove bool `json:"onRemove"`
+
+	// OnSchedule 録画予約の登録 (キーワード自動録画と手動) を通知するか。
+	OnSchedule bool `json:"onSchedule"`
+
+	// OnStart 録画開始を通知するか。
+	OnStart bool `json:"onStart"`
+}
+
+// NotificationTestDiscordRequest Discord へのテスト通知の送信先。
+//
+// 保存前の入力値 (webhookUrl) をそのまま受け取り、実際に Discord の Webhook へ送信する。
+type NotificationTestDiscordRequest struct {
+	// WebhookUrl 通知先 Discord の Incoming Webhook URL。
+	WebhookUrl string `json:"webhookUrl"`
+}
+
+// NotificationTestResponse defines model for NotificationTestResponse.
+type NotificationTestResponse struct {
+	// Ok テスト通知の送信に成功したことを表す。
+	Ok NotificationTestResponseOk `json:"ok"`
+}
+
+// NotificationTestResponseOk テスト通知の送信に成功したことを表す。
+type NotificationTestResponseOk bool
+
+// RequestPutNotificationSettings Discord への録画イベント通知の設定の保存入力。
+//
+// 全項目を入力で上書きする。イベントのトグルが 1 つでも有効な場合は `discordWebhookUrl` が必須となる。
+type RequestPutNotificationSettings struct {
+	// DiscordWebhookUrl 通知先 Discord の Incoming Webhook URL。空文字は Discord への通知を無効にすることを表す。前後の空白は取り除き、空でない場合は Discord の Webhook URL の形式に合わない値は受け付けない。
 	DiscordWebhookUrl *string `json:"discordWebhookUrl,omitempty"`
 
 	// OnEnd 録画終了を通知するか。未指定は無効。
@@ -224,70 +278,7 @@ type NotificationSettings struct {
 
 	// OnStart 録画開始を通知するか。未指定は無効。
 	OnStart *bool `json:"onStart,omitempty"`
-
-	// Token ntfy のアクセストークン。Authorization ヘッダの Bearer として送信する。書き込み専用で、未指定または空文字は保存済みの値を保持し、非空文字は置き換え、明示的な null は空にする。
-	Token *string `json:"token,omitempty"`
-
-	// Url 通知先 ntfy のトピックまで含む URL。空文字は ntfy への通知を無効にすることを表す。
-	Url string `json:"url"`
 }
-
-// NotificationSettingsView ntfy/Discord への録画イベント通知の設定 (応答の形式)。
-//
-// `token` と `discordWebhookUrl` は書き込み専用の秘密情報であるため、値のかわりに `tokenSet` と `discordWebhookUrlSet` で設定済みかどうかだけを返す。未保存の場合は通知をすべて無効にした既定値になる。
-type NotificationSettingsView struct {
-	// DiscordWebhookUrlSet Discord の Incoming Webhook URL が設定済みか。URL 自体は応答に含まない。
-	DiscordWebhookUrlSet bool `json:"discordWebhookUrlSet"`
-
-	// OnEnd 録画終了を通知するか。
-	OnEnd bool `json:"onEnd"`
-
-	// OnFail 録画失敗を通知するか。
-	OnFail bool `json:"onFail"`
-
-	// OnRemove 録画予約の削除を通知するか。
-	OnRemove bool `json:"onRemove"`
-
-	// OnSchedule 録画予約の登録 (キーワード自動録画と手動) を通知するか。
-	OnSchedule bool `json:"onSchedule"`
-
-	// OnStart 録画開始を通知するか。
-	OnStart bool `json:"onStart"`
-
-	// TokenSet ntfy のアクセストークンが設定済みか。トークン自体は応答に含まない。
-	TokenSet bool `json:"tokenSet"`
-
-	// Url 通知先 ntfy のトピックまで含む URL。空文字は ntfy への通知を無効にすることを表す。
-	Url string `json:"url"`
-}
-
-// NotificationTestDiscordRequest Discord へのテスト通知の送信先。
-//
-// 保存前の入力値 (webhookUrl) をそのまま受け取り、実際に Discord の Webhook へ送信する。
-type NotificationTestDiscordRequest struct {
-	// WebhookUrl 通知先 Discord の Incoming Webhook URL。
-	WebhookUrl string `json:"webhookUrl"`
-}
-
-// NotificationTestNtfyRequest ntfy へのテスト通知の送信先。
-//
-// 保存前の入力値 (url/token) をそのまま受け取り、実際に ntfy へ送信する。
-type NotificationTestNtfyRequest struct {
-	// Token ntfy のアクセストークン。空文字は未設定を表す。Authorization ヘッダの Bearer として送信する。
-	Token string `json:"token"`
-
-	// Url 通知先 ntfy のトピックまで含む URL。
-	Url string `json:"url"`
-}
-
-// NotificationTestResponse defines model for NotificationTestResponse.
-type NotificationTestResponse struct {
-	// Ok テスト通知の送信に成功したことを表す。
-	Ok NotificationTestResponseOk `json:"ok"`
-}
-
-// NotificationTestResponseOk テスト通知の送信に成功したことを表す。
-type NotificationTestResponseOk bool
 
 // ResponseError defines model for ResponseError.
 type ResponseError struct {
@@ -341,10 +332,7 @@ type PostLiveCommentSettingsJSONRequestBody = LiveCommentMappingInput
 type PutLiveCommentSettingsIdJSONRequestBody = LiveCommentMappingInput
 
 // PutNotificationSettingsJSONRequestBody defines body for PutNotificationSettings for application/json ContentType.
-type PutNotificationSettingsJSONRequestBody = NotificationSettings
+type PutNotificationSettingsJSONRequestBody = RequestPutNotificationSettings
 
 // PostNotificationSettingsTestDiscordJSONRequestBody defines body for PostNotificationSettingsTestDiscord for application/json ContentType.
 type PostNotificationSettingsTestDiscordJSONRequestBody = NotificationTestDiscordRequest
-
-// PostNotificationSettingsTestNtfyJSONRequestBody defines body for PostNotificationSettingsTestNtfy for application/json ContentType.
-type PostNotificationSettingsTestNtfyJSONRequestBody = NotificationTestNtfyRequest

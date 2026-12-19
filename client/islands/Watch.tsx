@@ -1,22 +1,21 @@
 import { useEffect, useState } from "react";
 import type { components } from "../lib/api/schema.d.ts";
 import { $api } from "../lib/api/client.ts";
+import { fullProgramOf } from "../lib/api/programs.ts";
 import { useLiveComments } from "../hooks/use-live-comments.ts";
 import { useNow } from "../hooks/use-now.ts";
 import { useSlimPrograms } from "../hooks/use-slim-programs.ts";
-import { fullProgramOf } from "../lib/api/programs.ts";
 import { nowEpochMs, startOfHourEpochMs } from "../lib/datetime.ts";
-import { type ChannelType, sortServices } from "../lib/service.ts";
 import { shouldRequestHevc } from "../lib/hevc-preference.ts";
-import { t } from "../locales/i18n.ts";
-import LoadingTemplate from "../components/templates/Loading.tsx";
+import { refetchFailed } from "../lib/query-status.ts";
+import { type ChannelType, DEFAULT_CHANNEL_TYPE } from "../lib/service.ts";
+import { airingChannels, findAiring } from "../lib/watch-channels.ts";
 import WatchTemplate from "../components/templates/Watch.tsx";
 import type { ChannelEntry } from "../components/organisms/Watch/SelectTab.tsx";
 import type { TabId } from "../components/organisms/Watch/TabPanel.tsx";
 import type { Quality } from "../lib/shared/quality.ts";
 
 type Service = components["schemas"]["MirakurunService"];
-type Program = components["schemas"]["MirakurunProgram"];
 
 type Props = {
   /** 視聴中サービスの id (int64)。未選択なら undefined。 */
@@ -33,50 +32,7 @@ type Props = {
   onAudioTrackChange: (index: number) => void;
   onQualityChange: (quality: Quality) => void;
   onCaptionToggle: () => void;
-
-  /** 番組表へ戻る。 */
-  onBack: () => void;
-
-  /** 設定ポータル (/settings) へ遷移する。 */
-  onOpenSettings: () => void;
 };
-
-/**
- * 指定サービスで現在オンエア中の番組を引く。番組名が無い (= 番組情報を
- * 取得できていない) ものは「番組なし」として扱い undefined を返す。EPG の
- * Table が `!program.name` を落とすのと同じ基準。
- */
-function findAiring(programs: Program[], service: Service, now: number): Program | undefined {
-  return programs.find(
-    (program) =>
-      !!program.name &&
-      program.networkId === service.networkId &&
-      program.serviceId === service.serviceId &&
-      program.startAt <= now &&
-      now < program.startAt + program.duration,
-  );
-}
-
-/** 指定サービスで current の次に始まる番組を引く (番組名のあるもの)。 */
-function findNext(
-  programs: Program[],
-  service: Service,
-  current: Program | undefined,
-): Program | undefined {
-  if (current === undefined) {
-    return undefined;
-  }
-  const after = current.startAt + current.duration;
-  return programs
-    .filter(
-      (program) =>
-        !!program.name &&
-        program.networkId === service.networkId &&
-        program.serviceId === service.serviceId &&
-        program.startAt >= after,
-    )
-    .sort((a, b) => a.startAt - b.startAt)[0];
-}
 
 /**
  * ライブ視聴ビュー。サービス一覧・番組表を取得し、プレイヤー / 右パネルへ渡す。
@@ -84,7 +40,6 @@ function findNext(
  */
 export default function Watch(props: Props) {
   const services = $api.useQuery("get", "/services");
-
   // slim 一覧は「現在」を含む 24 時間前〜12 時間後の窓で取得する (24 時間の
   // バック窓で、開始から長時間経った放送中番組も捕捉できる)。窓の端は再 render
   // のたびにキーが変わらないよう「時」で切り捨てる。useNow の刻みは描画追従用で
@@ -94,11 +49,10 @@ export default function Watch(props: Props) {
     from: anchor - 24 * 3600_000,
     to: anchor + 12 * 3600_000,
   });
-
-  const [channelType, setChannelType] = useState<ChannelType>("GR");
+  const [channelType, setChannelType] = useState<ChannelType>(DEFAULT_CHANNEL_TYPE);
   const [tab, setTab] = useState<TabId>("select");
 
-  const allServices = sortServices(services.data ?? []);
+  const allServices = services.data ?? [];
   const allPrograms = programs.data ?? [];
 
   const selectedService =
@@ -122,8 +76,7 @@ export default function Watch(props: Props) {
     : undefined;
 
   // 放送中番組の audio / audios (プレイヤーの音声トラック) と description /
-  // extended (InfoTab) は slim 一覧に無いため ID 指定で取得する。audios は
-  // 取得中は空配列で落とす。
+  // extended (InfoTab) は slim 一覧に無いため ID 指定で取得する。
   const airingQuery = $api.useQuery(
     "get",
     "/programs/{id}",
@@ -133,10 +86,6 @@ export default function Watch(props: Props) {
   const airingFull = fullProgramOf(airingQuery.data);
 
   const live = useLiveComments(selectedService?.id);
-
-  if (services.isPending) {
-    return <LoadingTemplate label={t("watch.loading")} />;
-  }
 
   // A 方式 (#11): mirakc-ui 内部の transcode API を叩く。audioTrack / quality は
   // URL クエリでサーバへ渡され、値変化のたびに streamUrl が変わって Player の
@@ -150,23 +99,13 @@ export default function Watch(props: Props) {
 
   const audios = airingFull?.audios ?? (airingFull?.audio ? [airingFull.audio] : []);
 
-  const channels: ChannelEntry[] = allServices
-    .filter((service) => service.channel.type === channelType)
-    .map((service) => {
-      const program = findAiring(allPrograms, service, now);
-      const nextProgram = findNext(allPrograms, service, program);
-      const progress = program
-        ? Math.min(1, Math.max(0, (now - program.startAt) / program.duration))
-        : 0;
-      return { service, program, nextProgram, progress };
-    })
-    // 放送中番組 (番組情報) が取得できない局は番組選択に出さない。
-    .filter((entry) => entry.program !== undefined);
+  const channels: ChannelEntry[] = airingChannels(allServices, programs.data, channelType, now);
 
   return (
     <WatchTemplate
-      onBack={props.onBack}
-      onOpenSettings={props.onOpenSettings}
+      loading={services.isPending}
+      error={services.isError && services.data === undefined}
+      onRetry={() => refetchFailed([services])}
       streamUrl={streamUrl}
       audioTrackIndex={props.audioTrackIndex}
       onAudioTrackChange={props.onAudioTrackChange}
@@ -176,11 +115,9 @@ export default function Watch(props: Props) {
       captionVisible={props.captionVisible}
       onCaptionToggle={props.onCaptionToggle}
       serviceSelectedAt={props.serviceSelectedAt}
-      // InfoTab は description / extended を描くため、slim ではなくフル番組を
-      // 優先して渡す (フル取得中は slim へフォールバック。タイトル・時刻等の
-      // フィールドは slim と同一のため表示は崩れない)。
       program={airingFull ?? currentProgram}
       service={selectedService}
+      now={now}
       channelType={channelType}
       onChangeChannelType={setChannelType}
       channels={channels}
@@ -189,8 +126,10 @@ export default function Watch(props: Props) {
       tab={tab}
       onChangeTab={setTab}
       comments={live.comments}
-      liveConnected={live.connected}
+      liveStatus={live.status}
       liveSources={live.sources}
+      onReconnectLive={live.reconnect}
+      settingsLinkProps={{ to: "/settings" }}
     />
   );
 }

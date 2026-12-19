@@ -1,16 +1,12 @@
+import type { ToastState } from "../../hooks/use-toast.ts";
 import Icon from "../atoms/Icon.tsx";
 import styles from "./Toast.module.css";
 
-type Props = {
-  /** 表示するメッセージ。 */
-  message: string;
-
-  /** 成功 / 失敗の見た目。 */
-  variant: "success" | "error";
-
-  /** 退場アニメーションを再生する (アンマウントは呼び出し側が行う)。 */
-  leaving?: boolean;
-};
+/**
+ * 形は `ToastState` と同じ。variant が成功なら role=status、失敗なら role=alert。
+ * leaving は退場アニメーションの再生で、アンマウントは呼び出し側が行う。
+ */
+type Props = Omit<ToastState, "leaving"> & { leaving?: boolean };
 
 /**
  * 画面下部のトースト。登場・退場アニメーション付き。表示の自動消去
@@ -20,13 +16,18 @@ type Props = {
 export default function Toast(props: Props) {
   return (
     <div
-      role="status"
-      className={`${styles.toast} ${
-        props.variant === "error" ? styles.error : styles.success
-      } ${props.leaving ? styles.leaving : ""}`}
+      role={props.variant === "error" ? "alert" : "status"}
+      className={`${styles.toast} ${props.action ? "" : styles.plain} ${
+        props.leaving ? styles.leaving : ""
+      }`}
     >
-      <Icon size={16}>{props.variant === "error" ? "error" : "check_circle"}</Icon>
-      {props.message}
+      <Icon name={props.variant === "error" ? "circle-alert" : "circle-check"} size={16} />
+      <span className={styles.message}>{props.message}</span>
+      {props.action && (
+        <button type="button" className={styles.action} onClick={props.action.onClick}>
+          {props.action.label}
+        </button>
+      )}
     </div>
   );
 }

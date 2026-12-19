@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { LiveComment } from "../../../lib/live-comment.ts";
 import { t } from "../../../locales/i18n.ts";
+import Button from "../../atoms/Button.tsx";
 import Comment from "../../molecules/Watch/Comment.tsx";
-import Icon from "../../atoms/Icon.tsx";
 import styles from "./CommentFeed.module.css";
 
 type Props = {
@@ -12,29 +12,41 @@ type Props = {
   /** 映像上のオーバーレイ表示 (プレイヤーのコメント表示用)。 */
   onVideo?: boolean;
 
-  /** 各コメントに取得元バッジを出す (取得元が複数あるとき)。 */
+  /** 各コメントに取得元バッジを出す。 */
   showSource?: boolean;
+
+  /** 「最新へ」を出さない (接続が切れているとき)。 */
+  hideJump?: boolean;
 };
 
 /**
  * 実況コメントの feed。新着で最下部に自動スクロールし、ユーザが上に
- * スクロール中は追従を止めて「最新のコメントへ」ボタンを出す
- * (design .feed-wrap + .jump-btn)。実況タブとプレイヤーのコメント
- * オーバーレイの両方から使う。
+ * スクロール中は追従を止めて「最新へ」ボタンを出す。実況タブとプレイヤーの
+ * コメントオーバーレイの両方から使う。
  *
  * onVideo (プレイヤー内) ではユーザスクロールを想定しない:
- * スクロールバーも「最新のコメントへ」ボタンも出さず、常に最新へ追従する。
+ * スクロールバーも「最新へ」ボタンも出さず、常に最新へ追従する。
  */
-export default function CommentFeed({ comments, onVideo = false, showSource = false }: Props) {
+export default function CommentFeed({
+  comments,
+  onVideo = false,
+  showSource = false,
+  hideJump = false,
+}: Props) {
   const feedRef = useRef<HTMLDivElement>(null);
   // 最下部付近に居るときだけ自動スクロールで追従する (stick 判定)。
   const stick = useRef(true);
+  // 前に見た scrollTop。上へ動いたか (= 手で離れたか) の判定に使う。
+  const lastTop = useRef(0);
   const [away, setAway] = useState(false);
 
-  useEffect(() => {
+  // DOM が伸びたのと同じ処理の中で末尾へ送る。useEffect だと、伸びた後・送る前に
+  // scroll イベントが処理され、末尾から離れたと誤判定する。
+  useLayoutEffect(() => {
     const el = feedRef.current;
     if (el && (onVideo || stick.current)) {
       el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
       setAway(false);
     }
   }, [comments, onVideo]);
@@ -42,9 +54,15 @@ export default function CommentFeed({ comments, onVideo = false, showSource = fa
   const onScroll = () => {
     const el = feedRef.current;
     if (el) {
-      const stuck = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-      stick.current = stuck;
-      setAway(!stuck);
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) {
+        stick.current = true;
+        setAway(false);
+      } else if (el.scrollTop < lastTop.current) {
+        // 追加や自動スクロールでは scrollTop は小さくならない。上へ動いたときだけ離脱。
+        stick.current = false;
+        setAway(true);
+      }
+      lastTop.current = el.scrollTop;
     }
   };
 
@@ -68,15 +86,10 @@ export default function CommentFeed({ comments, onVideo = false, showSource = fa
           <Comment key={comment.id} comment={comment} onVideo={onVideo} showSource={showSource} />
         ))}
       </div>
-      {!onVideo && (
-        <button
-          type="button"
-          className={`${styles.jumpBtn} ${away ? styles.show : ""}`}
-          onClick={jump}
-          aria-label={t("watch.live.jumpToLatest")}
-        >
-          <Icon size={19}>arrow_downward</Icon>
-        </button>
+      {!onVideo && away && !hideJump && (
+        <Button icon="arrow-down" className={styles.jumpBtn} onClick={jump}>
+          {t("watch.live.jumpToLatest")}
+        </Button>
       )}
     </div>
   );

@@ -6,7 +6,7 @@ import {
   commentSourceTag,
   sortCommentSources,
 } from "./comment-source.ts";
-import type { CommentSourceId } from "./shared/comment-types.ts";
+import type { CommentSourceId } from "./shared/comments/types.ts";
 import { t } from "../locales/i18n.ts";
 
 describe("comment-source", () => {

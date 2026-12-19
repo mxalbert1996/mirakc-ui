@@ -236,13 +236,13 @@ func TestParseKeywordRuleInputErrorMessages(t *testing.T) {
 		body string
 		want string
 	}{
-		{"empty keyword", `{"keyword":"   "}`, "keyword must be a non-empty string"},
+		{"empty keyword", `{"keyword":"   "}`, "keyword: must be a non-empty string"},
 		{"missing keyword", `{}`, `Instance does not have required property "keyword".`},
 		{"keyword type", `{"keyword":1}`, `Property "keyword" does not match schema.`},
 		{"unknown key", `{"keyword":"x","unknown":1}`, `Property "unknown" does not match additional properties schema.`},
-		{"leap second from", `{"keyword":"x","from":"2026-01-01T23:59:60Z"}`, "from must be an RFC 3339 date-time"},
-		{"out-of-range offset to", `{"keyword":"x","to":"2026-01-01T00:00:00+99:00"}`, "to must be an RFC 3339 date-time"},
-		{"from after to", `{"keyword":"x","from":"2026-01-02T00:00:00+09:00","to":"2026-01-01T23:59:59+09:00"}`, "from must not be after to"},
+		{"leap second from", `{"keyword":"x","from":"2026-01-01T23:59:60Z"}`, "from: must be an RFC 3339 date-time"},
+		{"out-of-range offset to", `{"keyword":"x","to":"2026-01-01T00:00:00+99:00"}`, "to: must be an RFC 3339 date-time"},
+		{"from after to", `{"keyword":"x","from":"2026-01-02T00:00:00+09:00","to":"2026-01-01T23:59:59+09:00"}`, "to: must not be before from"},
 		{"not JSON", `not json`, "invalid JSON body"},
 	}
 	for _, tc := range cases {
@@ -357,5 +357,27 @@ func TestKeywordRuleJSONRoundTrip(t *testing.T) {
 	}
 	if _, ok := got["to"]; ok {
 		t.Error("to should be omitted when nil")
+	}
+}
+
+func TestKeywordRuleLegacyServiceIDsNormalization(t *testing.T) {
+	legacy := []byte(`{"id":"f47ac10b-58cc-4372-a567-0e02b2c3d479","keyword":"旧ルール","serviceIds":[3273601024],"genres":[],"enabled":true,"createdAt":0}`)
+	if !IsKeywordRule(legacy) {
+		t.Fatal("legacy serviceIds rule must be accepted after normalization")
+	}
+	normalized, ok := NormalizeKeywordRuleJSON(legacy)
+	if !ok {
+		t.Fatal("NormalizeKeywordRuleJSON rejected legacy rule")
+	}
+	var got map[string]any
+	if err := json.Unmarshal(normalized, &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := got["serviceIds"]; has {
+		t.Errorf("legacy serviceIds leaked: %v", got)
+	}
+	channels, ok := got["channels"].([]any)
+	if !ok || len(channels) != 0 {
+		t.Errorf("channels = %v, want []", got["channels"])
 	}
 }

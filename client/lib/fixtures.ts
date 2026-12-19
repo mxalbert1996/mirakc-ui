@@ -64,8 +64,7 @@ export const sampleServices: Service[] = [
     type: 1,
     networkId: 4,
     serviceId: 101,
-    // BS / CS のサービスはリモコン番号を持たず mirakc は 0 を返す。
-    remoteControlKeyId: 0,
+    remoteControlKeyId: 101,
     hasLogoData: false,
   },
 ];
@@ -74,7 +73,7 @@ export const sampleServices: Service[] = [
  * sampleServices をチャンネル単位に束ねた `/channels` 相当のフィクスチャ。
  * `channel` がキーワード録画ルールの保存値 (MirakurunChannel.channel)。
  */
-export const sampleChannels: Channel[] = [
+const sampleChannels: Channel[] = [
   {
     channel: "27",
     name: "NHK総合",
@@ -210,13 +209,75 @@ export const sampleSchedules: Schedule[] = [
   },
 ];
 
+/**
+ * 予約の一覧のサンプル。「現在」起点で、これから (録画中・予約済み・再スケジューリング) と
+ * 終了 (録画済み・失敗) を、日をまたいで並べる。順序は開始時刻に依らない (並べ替えは template の仕事)。
+ */
+export function buildRecordingSchedules(now = nowEpochMs()): Schedule[] {
+  const entries: [Schedule["state"], string, number, number, number][] = [
+    ["scheduled", "クローズアップ現代", 3273601024, 26 * HOUR, 30 * MIN],
+    ["recording", "ニュース７", 3273601024, -20 * MIN, HOUR],
+    ["finished", "ドキュメント72時間", 3273701032, -5 * HOUR, 50 * MIN],
+    ["scheduled", "サッカー中継", 3274001040, 2 * HOUR, 2 * HOUR],
+    ["tracking", "報道ステーション", 3274101048, 50 * HOUR, HOUR],
+    ["failed", "BSドキュメンタリー", 4100101000, -30 * HOUR, HOUR],
+    ["rescheduling", "ミュージックステーション", 3274101048, 75 * HOUR, HOUR],
+  ];
+  return entries.map(([state, name, serviceId, offset, duration], i) => {
+    const service = sampleServices.find((s) => s.id === serviceId)!;
+    return {
+      program: makeProgram({
+        id: serviceId * 10 + 5 + i,
+        name,
+        networkId: service.networkId,
+        serviceId: service.serviceId,
+        startAt: now + offset,
+        duration,
+        genreLv1: 0,
+      }),
+      state,
+      ...(state === "failed" ? { failedReason: { type: "removed-from-epg" as const } } : {}),
+      options: { contentPath: `sample_${i}.m2ts` },
+      tags: [],
+    };
+  });
+}
+
+/**
+ * mirakc の録画の履歴のサンプル。buildRecordingSchedules の失敗の予約と同じ番組 (理由は別) と、
+ * 予約には無い失敗 (io-error)・録画済みを返す。新しい mirakc の応答の形。
+ */
+export function buildRecordingHistory(now = nowEpochMs()): Schedule[] {
+  const [failed] = buildRecordingSchedules(now).filter((s) => s.state === "failed");
+  const base = (id: number, name: string, startAt: number): Schedule["program"] => ({
+    ...failed.program,
+    id,
+    name,
+    startAt,
+  });
+  return [
+    { ...failed, failedReason: { type: "start-recording-failed", message: "no tuner" } },
+    {
+      ...failed,
+      program: base(failed.program.id + 1, "プロ野球ハイライト", now - 50 * HOUR),
+      failedReason: { type: "io-error", message: "disk full" },
+    },
+    {
+      ...failed,
+      program: base(failed.program.id + 2, "世界ふれあい紀行", now - 60 * HOUR),
+      state: "finished",
+      failedReason: undefined,
+    },
+  ];
+}
+
 /** 実況コメントのサンプル。index 3 (「あなた」) のみ自分の投稿 (me=true)。 */
 export const sampleLiveComments: LiveComment[] = [
   {
     id: "1",
     name: "視聴者A",
-    colorHue: 210,
     text: "始まった",
+    at: 1718240400000,
     time: "21:00",
     me: false,
     source: "nicolive",
@@ -224,8 +285,8 @@ export const sampleLiveComments: LiveComment[] = [
   {
     id: "2",
     name: "視聴者B",
-    colorHue: 30,
     text: "今日のゲスト豪華だな",
+    at: 1718240460000,
     time: "21:01",
     me: false,
     source: "nicolive",
@@ -233,8 +294,8 @@ export const sampleLiveComments: LiveComment[] = [
   {
     id: "3",
     name: "視聴者C",
-    colorHue: 150,
     text: "ここ好き",
+    at: 1718240520000,
     time: "21:02",
     me: false,
     source: "nx-jikkyo",
@@ -242,8 +303,8 @@ export const sampleLiveComments: LiveComment[] = [
   {
     id: "4",
     name: "あなた",
-    colorHue: 210,
     text: "わかる",
+    at: 1718240521000,
     time: "21:02",
     me: true,
     source: "nicolive",
@@ -251,8 +312,8 @@ export const sampleLiveComments: LiveComment[] = [
   {
     id: "5",
     name: "視聴者D",
-    colorHue: 300,
     text: "次の展開気になる",
+    at: 1718240580000,
     time: "21:03",
     me: false,
     source: "nx-jikkyo",
@@ -355,7 +416,7 @@ export const demoServices: Service[] = [
     type: 1,
     networkId: 401,
     serviceId: 201,
-    remoteControlKeyId: 0,
+    remoteControlKeyId: 201,
     hasLogoData: false,
   },
   {
@@ -365,7 +426,7 @@ export const demoServices: Service[] = [
     type: 1,
     networkId: 402,
     serviceId: 211,
-    remoteControlKeyId: 0,
+    remoteControlKeyId: 211,
     hasLogoData: false,
   },
 ];
@@ -537,7 +598,7 @@ const demoLineup: {
  * デモ番組表を組む。グリッド原点 (base の正時) の 2 時間前を全体の起点にし、局ごとに
  * `startOffsetMin` で開始をずらして可変尺の番組を背中合わせに連ねる。
  */
-export function buildDemoPrograms(base = DEMO_BASE_MS): Program[] {
+function buildDemoPrograms(base = DEMO_BASE_MS): Program[] {
   const origin = startOfHourEpochMs(base) - 2 * HOUR;
   const programs: Program[] = [];
   for (const { service, startOffsetMin, slots } of demoLineup) {

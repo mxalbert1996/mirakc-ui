@@ -1,17 +1,31 @@
 export default {
   title: "番組表",
-  loading: "番組表を読み込んでいます",
+  loading: "番組表を読み込み中",
+  now: "現在",
+
+  error: {
+    title: "mirakc に接続できません",
+    description: "番組表を取得できませんでした。mirakc が動いているか確かめてください。",
+  },
 
   // 録画スケジュールの状態 (RecordingScheduleState) ごとの文言。
-  // scheduled/tracking, rescheduling/failed は同じ文言になるが重複を許容する。
+  // scheduled/tracking は同じ文言になるが重複を許容する。
   recordingStatus: {
     scheduled: "録画予約",
     tracking: "録画予約",
     recording: "録画中",
-    rescheduling: "録画失敗",
+    rescheduling: "再予約中",
     finished: "録画済",
     failed: "録画失敗",
   },
+
+  // 番組表のセル。バッジの文言と、aria-label に添える予約の状態。録画中は recordingStatus.recording を使う。
+  cell: {
+    reserved: "予約",
+    reservedLabel: "録画予約済み",
+  },
+
+  watchService: "{{name}} を視聴",
 
   // 番組ステータス記号 (ARIB STD-B24) の表示文言。
   // キーは program-status.ts の MARK_DEFS の key と対応する。
@@ -59,28 +73,38 @@ export default {
     SKY: "スカパー！",
   },
 
+  channelTypeGroup: "放送波",
+
   empty: {
-    title: "{{channelType}}の放送局がありません",
+    title: "{{channelType}}の局がありません",
+    description: "mirakc のチャンネル設定に{{channelType}}が入っていません。",
+  },
+
+  noPrograms: {
+    title: "番組情報がありません",
     description:
-      "チューナーが{{channelType}}に接続されていないか、放送局が見つかりません。アンテナの接続と受信設定をご確認ください。",
+      "mirakc が番組情報を取得している途中かもしれません。しばらくしてから開き直してください。",
   },
 
   toolbar: {
     prevDay: "前の日",
     nextDay: "次の日",
     today: "今日",
-    search: "番組を検索",
-    theme: "テーマ切替",
+    pickDate: "日付を選ぶ",
   },
 
   detail: {
-    content: "番組内容",
-    extended: "詳細情報",
-    reserve: "録画予約する",
-    cancelReserve: "録画予約を解除",
-    watch: "視聴する",
-    recorded: "録画済",
-    close: "閉じる",
+    label: "番組詳細",
+    airing: "放送中",
+    reserve: "録画を予約",
+    cancelReserve: "予約を取り消す",
+    watch: "視聴",
+    toast: {
+      reserved: "録画を予約しました",
+      reserveFailed: "録画を予約できませんでした",
+      cancelled: "予約を取り消しました",
+      cancelFailed: "予約を取り消せませんでした",
+    },
   },
 
   duration: "{{min}}分",

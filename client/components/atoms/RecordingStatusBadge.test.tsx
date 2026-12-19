@@ -20,6 +20,22 @@ describe("RecordingStatusBadge", () => {
     }
   });
 
+  it("rescheduling は warn、failed は fail の種類で表示する", () => {
+    const a = render(<RecordingStatusBadge state="rescheduling" />);
+    expect(a.container.querySelector("span")?.getAttribute("data-variant")).toBe("warn");
+    a.unmount();
+    const b = render(<RecordingStatusBadge state="failed" />);
+    expect(b.container.querySelector("span")?.getAttribute("data-variant")).toBe("fail");
+  });
+
+  it("size を Badge に通す", () => {
+    const md = render(<RecordingStatusBadge state="scheduled" />);
+    const mdClass = md.container.querySelector("span")?.className;
+    md.unmount();
+    const sm = render(<RecordingStatusBadge state="scheduled" size="sm" />);
+    expect(sm.container.querySelector("span")?.className).not.toBe(mdClass);
+  });
+
   it("recording のみ点滅ドット (内包 span) を持つ", () => {
     const rec = render(<RecordingStatusBadge state="recording" />);
     expect(rec.container.querySelector("span > span")).toBeTruthy();

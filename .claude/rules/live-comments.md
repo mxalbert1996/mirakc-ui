@@ -13,7 +13,7 @@ comments.Source (server-go/internal/comments)   ← 複数を束ねる
   → organisms/Watch/LiveCommentTab・Player のオーバーレイ (表示)
 ```
 
-- **正規化型と source インターフェイス**: client 側は `client/lib/shared/comment-types.ts`、server 側は `server-go/internal/comments` (types.go)。`SourceComment { id, source, at, text, author? }` を SSE で client へ流す。ソースは `Source.Subscribe(ctx, target)` を実装する — 対応しないチャンネルなら **nil チャンネルを返す**。エラー時の再接続はソース側の責務。
+- **正規化型と source インターフェイス**: client 側は `client/lib/shared/comments/types.ts`、server 側は `server-go/internal/comments` (types.go)。`SourceComment { id, source, at, text, author? }` を SSE で client へ流す。ソースは `Source.Subscribe(ctx, target)` を実装する — 対応しないチャンネルなら **nil チャンネルを返す**。エラー時の再接続はソース側の責務。
 - **SSE イベント**: `sources` (購読できた取得元 ID 配列。接続直後に 1 回。**空配列 = 実況非対応**で client は EventSource を閉じる) / `comment` (SourceComment の JSON) / `ping` (keep-alive 30 秒)。
 - **SSE 接続ごとに全取得元を購読する**。同一サービス複数視聴での上流共有 (多重化) は将来課題。
 - ソースの追加は `server-go/internal/comments` に実装を足して `internal/app` の `NewHandler(Deps{Sources: ...})` に並べる。予定: Bluesky・チャンネル毎の固定ハッシュタグ。
@@ -37,20 +37,20 @@ comments.Source (server-go/internal/comments)   ← 複数を束ねる
 NX-Jikkyo (ニコニコ実況の後継互換サービス) から受信する。本家ニコ生に公式チャンネルが無い局 (BS 民放等) もカバーできるのが存在意義。
 
 - `wss://nx-jikkyo.tsukumijima.net/api/v1/channels/{jk}/ws/comment` に**直結**し、open 時に旧ニコ生コメントサーバ形式の `thread` コマンド (`version:"20061206"`, `thread:""` で現在スレッド自動接続, `res_from` 負値で直近 N 件 + 以降リアルタイム) を送るだけ。視聴セッション・threadkey 不要、未ログイン可、keep-alive 不要 (本家 NDGR より単純)。
-- `chat` メッセージを正規化: `at = date*1000 + floor(date_usec/1000)`、`id = "{thread}:{no}"` (no 単独はスレッド跨ぎで衝突)。匿名ハッシュ user_id は表示名にならないため author は出さない。
+- `chat` メッセージを正規化: `at = date*1000 + floor(date_usec/1000)`、`id = "{thread}:{no}"`。no または thread が無いコメントは同じ id が重ならないよう中身由来の `x:{thread}:{date}.{date_usec}:{user_id}:{content}` を使う（再送は同じ id で重複排除）。匿名ハッシュ user_id は表示名にならないため author は出さない。
 - 障害時は 10 秒待ちで再接続。
 
-## チャンネル解決と設定 (`/settings/live-comments`)
+## チャンネル解決と設定 (`/settings`)
 
-- 設定画面で取得元ごとに「mirakc サービス → 実況チャンネル ID」を割り当てる。ID 形式は取得元別 (ニコ生=`ch2646436` / NX-Jikkyo=`jk1`)。**各行に有効/無効スイッチ** (無効行は薄く表示・保存はされるが解決と検証の対象外)。
+- 設定画面で取得元ごとに「mirakc サービス → 実況チャンネル ID」を割り当てる。ID 形式は取得元別 (ニコ生=`ch2646436` / NX-Jikkyo=`jk1`)。**各行に有効/無効スイッチ** (無効行は薄く表示・保存はされるが、コメント解決の対象外。入力の形式検証は有効/無効に関わらず行う)。
 - 保存先は SQLite `mirakc-ui.sqlite3` の collection `live-comment`（`server-go/internal/store`、generic collection。未保存は空一覧）。API は `server-go/internal/httpapi` の GET/POST/PUT/DELETE `/api/live-comment-settings`。
-- 型・I/F は内部 API の単一ソース方針に従い `docs/api` の OpenAPI から組み立てる (`ChannelMapping` / `LiveCommentSettings` / `LiveCommentSettingsView` の component schema、`/live-comment-settings` パス)。型は `FromSchema`、構造検証は生成スキーマ + `@cfworker/json-schema`。SSE 中継は `/comments/services/{id}/stream` として記述する。
-- 各ソースは `resolveChannelID` を注入され、**購読のたびに SQLite を読む** (保存後の反映に再起動不要)。組み込み対照表フォールバックは廃止済み — 割り当てが無ければ実況非対応 (sources イベントが空配列になり client が切断する)。無効行 (enabled:false) は解決しない。
-- 検証は二層。構造 (型・必須・配列要素) は docs/api 由来の生成スキーマ + `@cfworker/json-schema`。OpenAPI に表現できない相関検証 (チャンネル ID の形式・serviceId / チャンネル ID の重複) は client 側が `client/lib/shared/live-comment-settings.ts`、server 側が `server-go/internal/settings`（同じ挙動の Go 実装）。**有効行のみ厳密検証**し、serviceId 重複だけ有効・無効問わず禁止。
+- 型は 1 件 = `(channel, source, channelId)` の flat mapping（`{id, channel, source, channelId, enabled, createdAt}`、入力は `enabled` 省略可）。同じチャンネルに別取得元を割り当てるときは別エントリ。source は `nicolive` / `nx-jikkyo`。client の共有スキーマは `client/lib/shared/live-comment-settings.ts` / `client/lib/shared/schemas/live-comment-settings.ts`（valibot）、docs/api は `docs/api/components/schemas/LiveCommentMapping*.yaml`。旧 nested `assignments` 形式は移行せず、読み戻し時は不正レコードとして一覧から除外する（SQLite に残っても非表示）。
+- 各ソースは `resolveChannelID` を注入され、**購読のたびに SQLite を読む** (保存後の反映に再起動不要)。組み込み対照表フォールバックは廃止済み — 割り当てが無ければ実況非対応 (sources イベントが空配列になり client が切断する)。無効行 (enabled:false) は解決しない。同じチャンネル・取得元で複数ある場合は一覧順 (作成日時の新しい順) で最初の有効なものを使う。
+- 検証は client 側 (valibot スキーマ + `MappingFormModal`) と server 側 (`server-go/internal/settings` の `ParseLiveCommentMappingInput`) が同じ規則を持つ: channel/channelId は trim、channel は空不可、取得元ごとの channelId 形式 (`ch1...` / `jk1...`) を検証する。
 
 ## 視聴側の取得元表示
 
-- SSE の `sources` イベント = サーバが購読できた取得元。`use-live-comments` が受信したコメントを**フィルタせず全件**蓄積する。**視聴側に取得元の ON/OFF フィルタは持たない** — 取得元の有効/無効は設定画面 (`/settings/live-comments` の有効スイッチ) が唯一のソース。視聴側に二重で持たない設計。
+- SSE の `sources` イベント = サーバが購読できた取得元。`use-live-comments` が受信したコメントを**フィルタせず全件**蓄積する。**視聴側に取得元の ON/OFF フィルタは持たない** — 取得元の有効/無効は設定画面 (`/settings` の実況コメント節の有効スイッチ) が唯一のソース。視聴側に二重で持たない設計。
 - 取得元が**複数あるとき各コメントに取得元バッジ** (色・タグは `client/lib/comment-source.ts`、色は code・ラベル/タグは locales `liveComment.source.*`)。`sources.length > 1` で出し分ける。
 - バッジは実況タブ (`LiveCommentTab` → `CommentFeed`) とプレイヤーの映像上オーバーレイ (`Player` → `CommentFeed onVideo`) の両方に出る。
 

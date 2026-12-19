@@ -1,21 +1,21 @@
-import { type ComponentProps, useMemo } from "react";
-import { formatHm, formatMd, formatWeekday } from "../../lib/datetime.ts";
-import { extractProgramMarks } from "../../lib/program-status.ts";
+import type { ComponentProps } from "react";
+import type { LinkProps } from "@tanstack/react-router";
 import type { components } from "../../lib/api/schema.d.ts";
 import type { ChannelType } from "../../lib/service.ts";
 import type { LiveComment } from "../../lib/live-comment.ts";
-import type { CommentSourceId } from "../../lib/shared/comment-types.ts";
+import type { CommentSourceId } from "../../lib/shared/comments/types.ts";
+import type { LiveStatus } from "../../hooks/use-live-comments.ts";
+import { commentSourceLabel, sortCommentSources } from "../../lib/comment-source.ts";
 import WatchPlayer from "../organisms/Watch/Player.tsx";
 import TabPanel from "../organisms/Watch/TabPanel.tsx";
 import type { TabId } from "../organisms/Watch/TabPanel.tsx";
 import SelectTab from "../organisms/Watch/SelectTab.tsx";
 import type { ChannelEntry } from "../organisms/Watch/SelectTab.tsx";
-import InfoTab from "../organisms/Watch/InfoTab.tsx";
 import LiveCommentTab from "../organisms/Watch/LiveCommentTab.tsx";
-import ChannelBadge from "../atoms/ChannelBadge.tsx";
-import ProgramMarks from "../atoms/ProgramMarks.tsx";
-import PageHeader from "../organisms/PageHeader.tsx";
-import ColorSchemeToggle from "../../islands/ColorSchemeToggle.tsx";
+import InfoTab from "../organisms/Watch/InfoTab.tsx";
+import NowPlaying from "../organisms/Watch/NowPlaying.tsx";
+import Skeleton from "../atoms/Skeleton.tsx";
+import State from "../molecules/State.tsx";
 import { t } from "../../locales/i18n.ts";
 import styles from "./Watch.module.css";
 
@@ -23,28 +23,35 @@ type Service = components["schemas"]["MirakurunService"];
 type Program = components["schemas"]["MirakurunProgram"];
 type PlayerProps = ComponentProps<typeof WatchPlayer>;
 
-type Props = {
-  // header
-  /** 番組表へ戻る。 */
-  onBack: () => void;
+/** 読み込み中の右パネルに並べる骨組みの行数。 */
+const LOADING_ROWS = 6;
 
-  /** 設定ポータル (/settings) へ遷移する。 */
-  onOpenSettings: () => void;
+type Props = Pick<
+  PlayerProps,
+  | "streamUrl"
+  | "audioTrackIndex"
+  | "onAudioTrackChange"
+  | "audios"
+  | "quality"
+  | "onQualityChange"
+  | "captionVisible"
+  | "onCaptionToggle"
+  | "serviceSelectedAt"
+> & {
+  /** 局の一覧を取得中。true の間は、映像・番組情報・右パネルの位置を骨組みにする。 */
+  loading?: boolean;
 
-  // player
-  streamUrl: PlayerProps["streamUrl"];
-  audioTrackIndex: PlayerProps["audioTrackIndex"];
-  onAudioTrackChange: PlayerProps["onAudioTrackChange"];
-  audios: PlayerProps["audios"];
-  quality: PlayerProps["quality"];
-  onQualityChange: PlayerProps["onQualityChange"];
-  captionVisible: PlayerProps["captionVisible"];
-  onCaptionToggle: PlayerProps["onCaptionToggle"];
-  serviceSelectedAt: PlayerProps["serviceSelectedAt"];
+  /** 局の一覧の取得に失敗した。true の間は、プレイヤーとタブの代わりにエラーを出す (loading より優先)。 */
+  error?: boolean;
+  /** エラーの再試行。 */
+  onRetry?: () => void;
 
   /** 視聴中の番組 / サービス。 */
   program?: Program;
   service?: Service;
+
+  /** 現在時刻 (epoch ms)。番組の進み具合の計算に使う。データ源 (route) が注入する。 */
+  now: number;
 
   // 番組選択タブ
   channelType: ChannelType;
@@ -59,42 +66,73 @@ type Props = {
 
   // 実況コメント
   comments: LiveComment[];
-  liveConnected: boolean;
-  /** 購読できた取得元。複数あると各コメントに取得元バッジを出す。 */
+  liveStatus: LiveStatus;
+  /** 購読できた取得元。 */
   liveSources: CommentSourceId[];
-  /** ユーザ投稿。未対応 (受信専用) なら省略する。 */
-  onPostComment?: (text: string) => void;
+  /** 実況の接続を張り直す。 */
+  onReconnectLive: () => void;
+  /** 実況が未設定のときに開く設定画面へのリンク。 */
+  settingsLinkProps: LinkProps;
 };
 
-/** 番組視聴ページ。トップバー + プレイヤー + 右パネル(3 タブ)。 */
+/** 番組視聴ページ。プレイヤー + 番組情報 + 右パネル(3 タブ)。 */
 export default function Watch(props: Props) {
   const { program, service } = props;
-  // program.name からステータス記号 ([字] 等) を抽出し、表示名から除去する。
-  const { name: programName, marks } = useMemo(
-    () => extractProgramMarks(program?.name),
-    [program?.name],
-  );
+
+  if (props.error) {
+    return (
+      <div className={styles.error}>
+        <State
+          variant="error"
+          card={false}
+          title={t("watch.loadFailed")}
+          description={t("common.loadFailedDescription")}
+          onRetry={props.onRetry}
+        />
+      </div>
+    );
+  }
+
+  if (props.loading) {
+    return (
+      <div className={styles.grid} aria-busy="true">
+        <main className={styles.main}>
+          <div className={styles.playerSlot}>
+            <div className={styles.loadingPlayer} role="status">
+              <span aria-hidden="true" className={styles.spinner} />
+              <span>{t("watch.buffering.label")}</span>
+            </div>
+          </div>
+          <div className={styles.loadingInfo}>
+            <Skeleton width="40%" height="1.6rem" />
+            <Skeleton width="70%" height="2.8rem" />
+            <Skeleton height="0.4rem" />
+          </div>
+        </main>
+
+        <div className={styles.side}>
+          <TabPanel tab={props.tab} onChangeTab={props.onChangeTab}>
+            <div className={styles.loadingList}>
+              {Array.from({ length: LOADING_ROWS }, (_, index) => (
+                <div key={index} className={styles.loadingRow}>
+                  <Skeleton width="4rem" height="2.4rem" />
+                  <div className={styles.loadingRowText}>
+                    <Skeleton width="35%" height="1.2rem" />
+                    <Skeleton width="80%" height="1.6rem" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </TabPanel>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="app-root">
-      <PageHeader
-        icon="live_tv"
-        title={t("watch.title")}
-        subtitle={t("watch.subtitle")}
-        links={[
-          { icon: "grid_view", label: t("watch.back"), onClick: props.onBack },
-          {
-            icon: "settings",
-            label: t("settings.open"),
-            onClick: props.onOpenSettings,
-          },
-        ]}
-      >
-        <ColorSchemeToggle />
-      </PageHeader>
-
-      <div className={styles.grid}>
-        <main className={styles.main}>
+    <div className={styles.grid}>
+      <main className={styles.main}>
+        <div className={styles.playerSlot}>
           <WatchPlayer
             streamUrl={props.streamUrl}
             audioTrackIndex={props.audioTrackIndex}
@@ -105,31 +143,23 @@ export default function Watch(props: Props) {
             captionVisible={props.captionVisible}
             onCaptionToggle={props.onCaptionToggle}
             serviceSelectedAt={props.serviceSelectedAt}
-            program={program}
             service={service}
             comments={props.comments}
-            sources={props.liveSources}
           />
-          {program && (
-            <div className={styles.underPlayer}>
-              <h1 className={styles.title}>
-                {programName}
-                <ProgramMarks marks={marks} variant="title" />
-              </h1>
-              <div className={styles.meta}>
-                {service && <ChannelBadge service={service} size="sm" />}
-                {service && <span className={styles.ch}>{service.name}</span>}
-                <span className={styles.dot}>·</span>
-                <span>
-                  {formatMd(program.startAt)}({formatWeekday(program.startAt)}){"　"}
-                  {formatHm(program.startAt)} – {formatHm(program.startAt + program.duration)}
-                </span>
-              </div>
-            </div>
-          )}
-        </main>
+        </div>
+        {service && <NowPlaying service={service} program={program} now={props.now} />}
+      </main>
 
-        <TabPanel tab={props.tab} onChangeTab={props.onChangeTab} liveCount={props.comments.length}>
+      <div className={styles.side}>
+        <TabPanel
+          tab={props.tab}
+          onChangeTab={props.onChangeTab}
+          liveCount={
+            props.liveStatus === "unconfigured" || props.liveStatus === "idle"
+              ? undefined
+              : props.comments.length
+          }
+        >
           {props.tab === "select" && (
             <SelectTab
               channelType={props.channelType}
@@ -139,17 +169,16 @@ export default function Watch(props: Props) {
               onSelect={props.onSelectService}
             />
           )}
-          {props.tab === "info" && program && service && (
-            <InfoTab program={program} service={service} />
-          )}
           {props.tab === "live" && (
             <LiveCommentTab
+              status={props.liveStatus}
+              sources={sortCommentSources(props.liveSources).map(commentSourceLabel)}
               comments={props.comments}
-              connected={props.liveConnected}
-              sources={props.liveSources}
-              onPost={props.onPostComment}
+              onReconnect={props.onReconnectLive}
+              settingsLinkProps={props.settingsLinkProps}
             />
           )}
+          {props.tab === "info" && <InfoTab program={program} service={service} now={props.now} />}
         </TabPanel>
       </div>
     </div>

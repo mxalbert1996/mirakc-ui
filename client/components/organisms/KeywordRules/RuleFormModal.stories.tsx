@@ -26,6 +26,9 @@ type Story = StoryObj<typeof meta>;
 /** 新規登録。 */
 export const New: Story = {};
 
+/** 検索のページから開いた新規登録。キーワードの欄が埋まり、プレビューが出る。 */
+export const NewWithKeyword: Story = { args: { defaultKeyword: "ニュース" } };
+
 /** 既存ルールの編集。 */
 export const Edit: Story = {
   args: {
@@ -54,5 +57,13 @@ export const Busy: Story = {
       enabled: true,
       createdAt: 0,
     },
+  },
+};
+
+/** 保存に失敗したところ。入力は残り、フッタの上に文言が出る。 */
+export const SaveFailed: Story = {
+  args: {
+    defaultKeyword: "ニュース",
+    error: "保存できませんでした",
   },
 };

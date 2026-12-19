@@ -1,0 +1,76 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import MappingRow from "./MappingRow.tsx";
+import type { LiveCommentMapping } from "../../../lib/api/live-comment-settings.ts";
+import { sampleChannelGroups } from "../../../lib/fixtures.ts";
+import { commentSourceLabel } from "../../../lib/comment-source.ts";
+import { t } from "../../../locales/i18n.ts";
+
+function mappingOf(overrides: Partial<LiveCommentMapping> = {}): LiveCommentMapping {
+  return {
+    id: "a",
+    channel: "27",
+    source: "nx-jikkyo",
+    channelId: "jk1",
+    enabled: true,
+    createdAt: 0,
+    ...overrides,
+  };
+}
+
+function setup(override: Partial<Parameters<typeof MappingRow>[0]> = {}) {
+  const props = {
+    mapping: mappingOf(),
+    channel: sampleChannelGroups.find((c) => c.id === "27"),
+    onToggle: vi.fn(),
+    onEdit: vi.fn(),
+    onRemove: vi.fn(),
+    ...override,
+  };
+  return { ...render(<MappingRow {...props} />), props };
+}
+
+describe("MappingRow", () => {
+  it("チャンネル名と取得元・実況 ID を表示する", () => {
+    setup({ mapping: mappingOf({ source: "nicolive", channelId: "ch2646436" }) });
+    expect(screen.getByText("NHK総合")).toBeTruthy();
+    expect(screen.getByText(`${commentSourceLabel("nicolive")} ch2646436`)).toBeTruthy();
+  });
+
+  it("channel が解決できなければ channel 文字列を出す", () => {
+    setup({ channel: undefined, mapping: mappingOf({ channel: "BS9_1" }) });
+    expect(screen.getByText("BS9_1")).toBeTruthy();
+  });
+
+  it("停止中は補足の文の末尾に停止中を出す", () => {
+    setup({ mapping: mappingOf({ enabled: false }) });
+    expect(
+      screen.getByText(`${commentSourceLabel("nx-jikkyo")} jk1・${t("liveComment.card.off")}`),
+    ).toBeTruthy();
+  });
+
+  it("スイッチで onToggle が発火する", () => {
+    const { props } = setup();
+    fireEvent.click(screen.getByRole("switch"));
+    expect(props.onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("編集ボタンで onEdit が発火する", () => {
+    const { props } = setup();
+    fireEvent.click(screen.getByLabelText(t("liveComment.card.edit")));
+    expect(props.onEdit).toHaveBeenCalledTimes(1);
+  });
+
+  it("ゴミ箱で onRemove が発火する", () => {
+    const { props } = setup();
+    fireEvent.click(screen.getByLabelText(t("liveComment.card.remove")));
+    expect(props.onRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it("ゴミ箱を押しても行の中に確認を出さない", () => {
+    setup();
+    fireEvent.click(screen.getByLabelText(t("liveComment.card.remove")));
+    expect(screen.getByLabelText(t("liveComment.card.edit"))).toBeTruthy();
+    expect(screen.getByLabelText(t("liveComment.card.remove"))).toBeTruthy();
+  });
+});

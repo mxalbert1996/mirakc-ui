@@ -9,7 +9,7 @@ get:
     - in: path
       name: id
       required: true
-      description: mirakc のサービス id。
+      description: mirakc の複合サービス id。10 進の数字だけで、符号・小数・指数・空白・16 進を含まない。
       schema:
         type: string
       example: "3273601024"
@@ -56,27 +56,49 @@ get:
         type: string
   responses:
     200:
-      description: トランスコード済みの MPEG-TS ストリーム (チャンク応答)。
+      description: トランスコード済みの MPEG-TS ストリーム (GET はチャンク応答、HEAD はヘッダーのみ)。
       content:
         video/mp2t:
           schema:
             type: string
             format: binary
-    503:
-      description: 利用可能な映像エンコーダーが無い場合。
+    400:
+      description: サービス id が不正な場合。
       content:
         text/plain:
           schema:
             type: string
           examples:
+            invalidId:
+              value: invalid service id
+    404:
+      description: mirakc がサービスを見つけられない場合。
+      content:
+        text/plain:
+          schema:
+            type: string
+          examples:
+            serviceNotFound:
+              value: mirakc responded with 404
+    502:
+      description: "mirakc の上流ストリームに接続できなかった場合、mirakc が 404 以外の非 OK を返した場合、または `MIRAKC_URL` が URL として不正な場合。"
+      content:
+        text/plain:
+          schema:
+            type: string
+          examples:
+            upstreamUnreachable:
+              value: Failed to fetch stream from mirakc
+            upstreamFailed:
+              value: mirakc responded with 500
+    503:
+      description: "`MIRAKC_URL` が未設定の場合、または利用可能な映像エンコーダーが無い場合。"
+      content:
+        text/plain:
+          schema:
+            type: string
+          examples:
+            urlUnset:
+              value: MIRAKC_URL is not set
             noEncoder:
               value: No usable video encoder found
-    default:
-      description: mirakc の上流ストリーム取得に失敗した場合。mirakc の応答ステータスをそのまま返す。
-      content:
-        text/plain:
-          schema:
-            type: string
-          examples:
-            upstreamFailed:
-              value: Failed to fetch stream from mirakc

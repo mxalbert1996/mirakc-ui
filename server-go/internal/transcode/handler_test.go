@@ -222,7 +222,6 @@ func (b *closeTrackingBody) Close() error {
 	return nil
 }
 
-// The Deno parse: integer Number() clamped to >= 0, everything else 0.
 func TestParseAudioTrack(t *testing.T) {
 	cases := []struct {
 		param string
@@ -234,9 +233,11 @@ func TestParseAudioTrack(t *testing.T) {
 		{"-2", 0},
 		{"3.5", 0},
 		{"abc", 0},
-		{" 2 ", 2},
-		{"1e1", 10},
-		{"0x2", 2},
+		{" 2 ", 0},
+		{"1e1", 0},
+		{"0x2", 0},
+		{"+5", 0},
+		{"007", 7},
 		{"999", 999},
 	}
 	for _, c := range cases {
@@ -301,10 +302,7 @@ func newTestHandler(t *testing.T, deps Deps) *handler {
 	return h
 }
 
-// The Deno source throws on the relative new URL("") before the encoder
-// loop; the Go port answers the established unset-URL 500 convention
-// and never probes.
-func TestHandlerUnsetURL500BeforeProbing(t *testing.T) {
+func TestHandlerUnsetURL503BeforeProbing(t *testing.T) {
 	prober := &fakeProber{}
 	h := newTestHandler(t, testDeps(nil, prober, "", nil))
 	srv := transcodeServer(t, h)
@@ -313,15 +311,71 @@ func TestHandlerUnsetURL500BeforeProbing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 500 {
-		t.Fatalf("status = %d, want 500", res.StatusCode)
+	if res.StatusCode != 503 {
+		t.Fatalf("status = %d, want 503", res.StatusCode)
 	}
 	body, _ := io.ReadAll(res.Body)
-	if string(body) != `{"error":"MIRAKC_URL is not set"}`+"\n" {
+	if string(body) != "MIRAKC_URL is not set" {
 		t.Fatalf("body = %q", body)
+	}
+	if ct := res.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Fatalf("Content-Type = %q", ct)
 	}
 	if len(prober.probed()) != 0 {
 		t.Fatalf("probes = %v, want none (fail fast)", prober.probed())
+	}
+}
+
+func TestHandlerInvalidServiceID400(t *testing.T) {
+	prober := &fakeProber{}
+	h := newTestHandler(t, testDeps(nil, prober, "http://mirakc:40772/api", nil))
+	srv := transcodeServer(t, h)
+	for _, id := range []string{"abc", "-1", "1.5", "0x10", "1e2", "999999999999999999999"} {
+		res, err := http.Get(srv.URL + "/api/transcode/services/" + id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 400 || string(body) != "invalid service id" {
+			t.Errorf("id=%q status=%d body=%q", id, res.StatusCode, body)
+		}
+	}
+	if len(prober.probed()) != 0 {
+		t.Fatalf("probes = %v, want none", prober.probed())
+	}
+}
+
+func TestHandlerHeadReturnsHeadersWithoutPipeline(t *testing.T) {
+	spawn := &fakeSpawn{}
+	h := newTestHandler(t, testDeps(spawn, &fakeProber{}, "http://mirakc:40772/api", nil))
+	srv := transcodeServer(t, h)
+	res, err := http.Head(srv.URL + "/api/transcode/services/3274101064")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "video/mp2t" ||
+		res.Header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("HEAD status=%d headers=%v", res.StatusCode, res.Header)
+	}
+	if len(spawn.spawned()) != 0 {
+		t.Fatalf("spawned = %v, want none", spawn.spawned())
+	}
+}
+
+func TestHandlerUpstreamFetchFailure502(t *testing.T) {
+	prober := &fakeProber{}
+	h := newTestHandler(t, testDeps(nil, prober, "http://127.0.0.1:1/api", nil))
+	srv := transcodeServer(t, h)
+	res, err := http.Get(srv.URL + "/api/transcode/services/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 502 || string(body) != "Failed to fetch stream from mirakc" {
+		t.Fatalf("status=%d body=%q", res.StatusCode, body)
 	}
 }
 
@@ -439,7 +493,7 @@ func TestHandlerUpstreamErrorPassthrough(t *testing.T) {
 		t.Fatalf("status = %d, want the upstream status verbatim", res.StatusCode)
 	}
 	body, _ := io.ReadAll(res.Body)
-	if string(body) != "Failed to fetch stream from mirakc" {
+	if string(body) != "mirakc responded with 404" {
 		t.Fatalf("body = %q", body)
 	}
 	if ct := res.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
@@ -498,6 +552,15 @@ func TestHandlerNoUsableEncoder503(t *testing.T) {
 	}
 	if ct := res.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
 		t.Fatalf("Content-Type = %q", ct)
+	}
+
+	res, err = http.Head(srv.URL + "/api/transcode/services/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 503 {
+		t.Fatalf("HEAD without usable encoder = %d, want 503", res.StatusCode)
 	}
 }
 

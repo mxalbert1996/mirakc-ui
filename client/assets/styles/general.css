@@ -1,6 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined");
-@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap");
-
 *,
 *::before,
 *::after {
@@ -20,20 +17,9 @@ html {
   color-scheme: light dark;
 }
 
-/* 手動テーマ。lightningcss は light-dark() を downlevel する際、color-scheme を
-   宣言するセレクタへ --lightningcss-light/dark の上書きも生成する。この 2 つの
-   ルールが無いとビルド後の配色が OS 設定にしか追従しない。 */
-html[data-theme="light"] {
-  color-scheme: light;
-}
-
-html[data-theme="dark"] {
-  color-scheme: dark;
-}
-
 body {
   font: var(--font-size-body) var(--font-family-default);
-  line-height: 1.6;
+  line-height: var(--line-height-body);
   color: var(--color-text);
   background-color: var(--color-bg);
   -webkit-font-smoothing: antialiased;
@@ -61,24 +47,16 @@ select {
   font: inherit;
 }
 
-@keyframes fadein {
-  0% {
-    opacity: 0;
-  }
-  100% {
-    opacity: 1;
-  }
-}
-
-.fadein {
-  opacity: 1;
-  animation: fadein 0.25s ease-in;
+:focus-visible {
+  outline: 2px solid var(--color-accent-ink);
+  outline-offset: 2px;
 }
 
 @keyframes spin {
   from {
     transform: rotate(0deg);
   }
+
   to {
     transform: rotate(360deg);
   }

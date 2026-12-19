@@ -1,0 +1,78 @@
+.genre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+
+  /* パネルの頭の行と番組名の間 (16px) に揃える。親の gap (16px) と .title の上余白 (4px) の合計 20px を詰める。 */
+  margin-bottom: calc(-1 * var(--space-1));
+}
+
+.title {
+  /* 頭との間を 16px にする。Panel 本体の上余白は 12px。 */
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-heading);
+  font-weight: 700;
+  line-height: var(--line-height-title);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--color-text-dim);
+  font-size: var(--font-size-body);
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mono {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.description {
+  margin: 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+  font-size: var(--font-size-body);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* 項目名の下に本文を置く定義リスト。ProgramExtended の既定スタイルをここで上書きする。 */
+.extended {
+  font-size: var(--font-size-body);
+
+  & dl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    margin: 0;
+  }
+
+  & dt {
+    color: var(--color-text-dim);
+    font-size: var(--font-size-body);
+    font-weight: 400;
+    overflow-wrap: anywhere;
+
+    /* 項目どうしの間は、項目名と本文の間 (gap) より広く取る。 */
+    &:not(:first-child) {
+      margin-top: var(--space-3);
+    }
+  }
+
+  & dd {
+    margin: 0;
+    font-size: var(--font-size-body);
+    overflow-wrap: anywhere;
+  }
+}

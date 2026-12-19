@@ -24,7 +24,7 @@ const (
 	EventUnscheduled ProgramEventKey = "unscheduled"
 )
 
-// EventTags are ntfy tags (emoji shortcodes): metadata, not display text.
+// EventTags are legacy notification tags (emoji shortcodes): metadata, not display text.
 var EventTags = map[ProgramEventKey]string{
 	EventStarted:     "arrow_forward",
 	EventStopped:     "white_check_mark",
@@ -44,7 +44,7 @@ var EventColors = map[ProgramEventKey]int{
 }
 
 // NotifyDeps are NotifyProgramEvent's collaborators. Notify is the
-// caller's fan-out (ntfy/Discord publishing) — this package only builds
+// caller's fan-out (Discord publishing) — this package only builds
 // the notification and hands it over.
 type NotifyDeps struct {
 	APIURL   string
@@ -111,6 +111,7 @@ func fetchProgram(client *http.Client, apiURL string, programID int64) (*Program
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
+		log.Printf("[mirakc-events] failed to fetch program: status %d", res.StatusCode)
 		return nil, false
 	}
 	var program ProgramInfo
@@ -134,6 +135,7 @@ func resolveServiceName(client *http.Client, apiURL string, program *ProgramInfo
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
+		log.Printf("[mirakc-events] failed to fetch services: status %d", res.StatusCode)
 		return nil
 	}
 	var services []struct {

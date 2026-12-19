@@ -206,7 +206,6 @@ func nxToComment(chat map[string]any) (SourceComment, bool) {
 	}
 	date := nxNumber(chat, "date")
 	dateUsec := nxNumber(chat, "date_usec")
-	no := nxNumber(chat, "no")
 	thread := ""
 	switch v := chat["thread"].(type) {
 	case string:
@@ -214,10 +213,28 @@ func nxToComment(chat map[string]any) (SourceComment, bool) {
 	case float64:
 		thread = strconv.FormatFloat(v, 'f', -1, 64)
 	}
-	return SourceComment{
+	var id string
+	if noVal, ok := chat["no"].(float64); ok && thread != "" {
 		// no is a per-thread sequence; pair it with thread to avoid
 		// cross-thread id collisions.
-		ID:     thread + ":" + strconv.FormatInt(no, 10),
+		id = thread + ":" + strconv.FormatFloat(noVal, 'f', -1, 64)
+	} else {
+		// Missing no/thread: derive an id from the content so distinct
+		// comments are not collapsed as duplicates while redelivery still
+		// dedupes. "x:" cannot collide with a numbered id shape.
+		dateJS := "0"
+		if v, ok := chat["date"].(float64); ok {
+			dateJS = strconv.FormatFloat(v, 'f', -1, 64)
+		}
+		usecJS := "0"
+		if v, ok := chat["date_usec"].(float64); ok {
+			usecJS = strconv.FormatFloat(v, 'f', -1, 64)
+		}
+		userID, _ := chat["user_id"].(string)
+		id = "x:" + thread + ":" + dateJS + "." + usecJS + ":" + userID + ":" + content
+	}
+	return SourceComment{
+		ID:     id,
 		Source: "nx-jikkyo",
 		At:     date*1000 + int64(math.Floor(float64(dateUsec)/1000)),
 		Text:   content,

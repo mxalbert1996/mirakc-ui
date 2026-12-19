@@ -2,7 +2,7 @@
 
 ## SPA + API サーバ構成
 
-Fresh の Island Architecture をやめ、クライアント（Vite + React SPA）とサーバ（Hono on Deno）を物理的に分離した。
+Fresh の Island Architecture をやめ、クライアント（Vite + React SPA）とサーバ（Go）を物理的に分離した。
 
 - **開発**: `pnpm dev` が Go API サーバ(:8000) と Vite(:5173) を並行起動する。Vite dev server が `/api/*` を Go サーバへプロキシする（`vite.config.ts` の `server.proxy`）。ブラウザは :5173 のみにアクセスする。
 - **本番**: Go バイナリが埋め込み `client/dist` を配信しつつ `/api` を提供する。1 プロセス・1 イメージで watch まで完結する（旧 Hono サーバの `server/` は移行完了に伴い削除済み）。
@@ -31,8 +31,9 @@ Fresh の Island Architecture をやめ、クライアント（Vite + React SPA�
 
 ## スタイリング
 
-- `client/assets/styles/palette.css` — CSS 変数によるカラートークン。`light-dark()` 関数でテーマ切り替え。ジャンル別カラー（16色）定義。
-- コンポーネントスコープは `.module.css` で管理。
+- `client/assets/styles/palette.css` — CSS 変数によるカラートークン。`light-dark()` 関数 + `html` の `color-scheme` でテーマ切り替え（`client/lib/color-scheme.ts` / `useColorScheme`）。ジャンル別カラー（16色）定義。
+- `client/assets/styles/general.css`、`media.css`（`@custom-media`）、`page.module.css` を共有。コンポーネントスコープは `.module.css` で管理し、`vite.css.ts` の Lightning CSS 設定を Vite / Vitest / Storybook で共有する。生の色・フォントサイズ等は stylelint で禁止。
+- アイコンは `lucide-react`（`client/components/atoms/icons.ts` の `IconName` 経由）。旧 Material Symbols フォントは廃止。
 - SPA 化により全 CSS が main エントリに普通にバンドルされる。旧 Fresh 構成の island への CSS 強制注入 hack（`force-inject-all-css`）は不要になり**廃止した**。
 
 ## コンポーネント
@@ -43,4 +44,4 @@ Fresh の Island Architecture をやめ、クライアント（Vite + React SPA�
 
 `client/locales/ja-JP/` にスコープ別翻訳ファイル（common, program, recording, search, watch 等）。SPA 化により SSR 時の `getFixedT` 問題は消えた。
 
-server 側の表示文言（ntfy 通知の文面等）は `server-go/internal/i18n` が Go マップとして埋め込む（単一ロケール・`{{var}}` 補間のみ。未知キーはキーをそのまま返す挙動も i18next に合わせてある）。ログ・API エラーメッセージは表示文言ではないため対象外。
+server 側の表示文言（Discord 通知の文面等）は `server-go/internal/i18n` が Go マップとして埋め込む（単一ロケール・`{{var}}` 補間のみ。未知キーはキーをそのまま返す挙動も i18next に合わせてある）。ログ・API エラーメッセージは表示文言ではないため対象外。

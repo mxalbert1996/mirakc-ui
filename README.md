@@ -36,12 +36,15 @@ all from your browser.
 ## Features
 
 - Browse the TV program guide per channel type (GR / BS / CS / SKY), with a
-  current-time line and genre-coloured cells.
-- Search programs by keyword, and review your recording reservations in one
-  place.
+  current-time line, channel logos and genre-coloured cells.
+- Search programs by keyword, and review recordings, failed recordings and
+  recording reservations in one place.
 - Schedule and cancel recording reservations from the program details.
-- Watch live in the browser: server-side transcoding to H.264 / AAC, audio
-  track and quality switching, ARIB caption overlay, and a live-comment panel.
+- Keyword auto-recording rules and a live-comment settings screen.
+- Watch live in the browser: server-side transcoding to H.264 or HEVC / AAC,
+  audio track and quality switching, ARIB caption overlay, a live-comment
+  panel, Picture-in-Picture and screenshot capture.
+- Optional Discord notifications for recording events.
 
 ## Install
 
@@ -123,7 +126,8 @@ Then start the new image with the same volume: on first boot it imports
 `export.json.imported`. Delete the leftover `kv.sqlite3` files when you are
 satisfied with the migration; the pinned Deno image above can always re-read
 them (its runtime receives security patches until October 2027). The export
-contains the ntfy access token and the Discord webhook URL in plaintext, so
+contains the Discord webhook URL and, from older versions, the ntfy access
+token in plaintext (the ntfy setting is ignored by current versions), so
 remove it once the migration is complete. An explicit re-import is also
 available:
 `docker run --rm -v ./mirakc-ui-data:/app/data <image> mirakc-ui import`.
@@ -168,15 +172,16 @@ licensed.
 
 - **[NDGRClient](https://github.com/tsukumijima/NDGRClient)** — The NDGR
   (Niconico's post-2024/08 message server) receive flow in
-  `server/lib/comments/sources/nicolive.ts` is implemented with reference to it.
+  `server-go/internal/comments/nicolive.go` and `ndgr/` is implemented with
+  reference to it.
   The nicolive channel IDs in `client/assets/datas/live-comment-defaults.ts`
   also originate from its channel-ID map.
 - **[nicolive-comment-protobuf](https://github.com/n-air-app/nicolive-comment-protobuf)**
-  — The Protobuf field numbers decoded in `server/lib/comments/ndgr.ts` come
-  from its schema definitions (`proto/dwango/nicolive/chat/`).
+  — The Protobuf field numbers decoded in `server-go/internal/comments/ndgr/`
+  come from its schema definitions (`proto/dwango/nicolive/chat/`).
 - **[NX-Jikkyo](https://github.com/tsukumijima/NX-Jikkyo)** and
   **[KonomiTV](https://github.com/tsukumijima/KonomiTV)** — The legacy Niconico
-  comment-server protocol in `server/lib/comments/sources/nx-jikkyo.ts` is
+  comment-server protocol in `server-go/internal/comments/nxjikkyo.go` is
   implemented with reference to KonomiTV's `LiveCommentManager.ts` and
   NX-Jikkyo.
 

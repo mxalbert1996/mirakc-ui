@@ -10,7 +10,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/mxalbert1996/mirakc-ui/server-go/internal/api"
@@ -45,6 +44,10 @@ type Deps struct {
 	// Deno fetch default. It must NOT carry a global timeout: the events
 	// subscription holds a long-lived response.
 	Client *http.Client
+
+	// SendDiscord delivers a notification to a Discord webhook. nil →
+	// settings.SendDiscord (tests inject a recorder here).
+	SendDiscord func(settings.DiscordTarget, settings.Notification) bool
 }
 
 type App struct {
@@ -162,8 +165,8 @@ func apiURLOrEmpty(mirakcURL string) string {
 	return mirakc.APIURL(mirakcURL)
 }
 
-// resolveChannelID is main.ts's resolveChannelId: enabled live-comment
-// mappings whose channel matches, first assignment for this source wins.
+// resolveChannelID is main.ts's resolveChannelId: the first enabled
+// live-comment mapping matching channel + source wins.
 func resolveChannelID(st *store.Store, source string) comments.ResolveChannel {
 	return func(target comments.Target) (string, bool) {
 		if target.Channel == "" {
@@ -174,18 +177,17 @@ func resolveChannelID(st *store.Store, source string) comments.ResolveChannel {
 			return "", false
 		}
 		for _, rec := range records {
+			if !settings.IsLiveCommentMapping(rec.Data) {
+				continue
+			}
 			var mapping api.LiveCommentMapping
 			if json.Unmarshal(rec.Data, &mapping) != nil {
 				continue
 			}
-			if !mapping.Enabled || mapping.Channel != target.Channel {
+			if !mapping.Enabled || mapping.Channel != target.Channel || string(mapping.Source) != source {
 				continue
 			}
-			for _, a := range mapping.Assignments {
-				if string(a.Source) == source {
-					return a.ChannelId, true
-				}
-			}
+			return mapping.ChannelId, true
 		}
 		return "", false
 	}
@@ -202,7 +204,7 @@ func startKeywordJob(d Deps, cache *mirakc.ProgramsCache) *keyword.Job {
 		Client:      d.Client,
 		GetPrograms: cache.GetPrograms,
 		ListRules:   listRules(d.Store),
-		Notify:      func(n settings.Notification) { notifyIfEnabled(d.Store, settings.EventOnSchedule, n) },
+		Notify:      func(n settings.Notification) { notifyIfEnabled(d, settings.EventOnSchedule, n) },
 		TimeZone:    d.TimeZone,
 	}, d.KeywordInterval, d.KeywordOptions...)
 }
@@ -218,8 +220,12 @@ func listRules(st *store.Store) func() ([]api.KeywordRule, error) {
 		}
 		rules := make([]api.KeywordRule, 0, len(records))
 		for _, rec := range records {
+			normalized, ok := settings.NormalizeKeywordRuleJSON(rec.Data)
+			if !ok {
+				continue
+			}
 			var rule api.KeywordRule
-			if err := json.Unmarshal(rec.Data, &rule); err != nil {
+			if err := json.Unmarshal(normalized, &rule); err != nil {
 				continue
 			}
 			rules = append(rules, rule)
@@ -255,7 +261,7 @@ func sseHandler(d Deps, cache *mirakc.ProgramsCache, job *keyword.Job) func(mira
 			Client:   d.Client,
 			TimeZone: d.TimeZone,
 			Notify: func(n settings.Notification) {
-				notifyIfEnabled(d.Store, key, n)
+				notifyIfEnabled(d, key, n)
 			},
 		}, recordingEventKeyOf(kind), programID, nil)
 	}
@@ -297,7 +303,7 @@ func notifyProgramEvent(d Deps, apiURL string, client *http.Client, toggle setti
 		Client:   client,
 		TimeZone: d.TimeZone,
 		Notify: func(n settings.Notification) {
-			notifyIfEnabled(d.Store, toggle, n)
+			notifyIfEnabled(d, toggle, n)
 		},
 	}, key, programID, program)
 }
@@ -313,43 +319,18 @@ func recordingToggleOf(kind mirakc.RecordingKind) settings.NotificationEventKey 
 	}
 }
 
-// notifyIfEnabled is main.ts's notifyIfEnabled: read the settings fresh,
-// gate on the event toggle, then send to every valid destination in
-// parallel; any single success reports true.
-func notifyIfEnabled(st *store.Store, key settings.NotificationEventKey, n settings.Notification) bool {
-	s := loadSettings(st)
+// notifyIfEnabled reads the settings fresh, gates on the event toggle,
+// then sends to the configured Discord webhook.
+func notifyIfEnabled(d Deps, key settings.NotificationEventKey, n settings.Notification) bool {
+	s := loadSettings(d.Store)
 	if !settings.HasEnabledDestination(s, key) {
 		return false
 	}
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	results := make([]bool, 0, 2)
-	send := func(ok bool) {
-		mu.Lock()
-		results = append(results, ok)
-		mu.Unlock()
+	send := d.SendDiscord
+	if send == nil {
+		send = settings.SendDiscord
 	}
-	if settings.IsValidNtfyURL(s.URL) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			send(settings.SendNtfy(settings.NtfyTarget{URL: s.URL, Token: s.Token}, n))
-		}()
-	}
-	if settings.IsValidDiscordWebhookURL(s.DiscordWebhookURL) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			send(settings.SendDiscord(settings.DiscordTarget{WebhookURL: s.DiscordWebhookURL}, n))
-		}()
-	}
-	wg.Wait()
-	for _, ok := range results {
-		if ok {
-			return true
-		}
-	}
-	return false
+	return send(settings.DiscordTarget{WebhookURL: s.DiscordWebhookURL}, n)
 }
 
 // loadSettings reads the notification singleton with the same

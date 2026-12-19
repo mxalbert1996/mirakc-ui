@@ -36,15 +36,14 @@ const happyExport = `{
       {
         "id": "33333333-3333-4333-8333-333333333333",
         "channel": "27",
-        "assignments": [{"source": "nx-jikkyo", "channelId": "jk1"}],
+        "source": "nx-jikkyo",
+        "channelId": "jk1",
         "enabled": true,
         "createdAt": 1500
       }
     ],
     "notification": {
-      "url": "https://ntfy.sh/mirakc-rec",
-      "token": "tk_abc",
-      "discordWebhookUrl": "",
+      "discordWebhookUrl": "https://discord.com/api/webhooks/123/abc",
       "onSchedule": true,
       "onStart": true,
       "onEnd": false,
@@ -114,8 +113,8 @@ func TestImportHappyPath(t *testing.T) {
 	if err != nil || len(mappings) != 1 {
 		t.Fatalf("live-comment mappings = %v, %v", mappings, err)
 	}
-	if got := recordData(t, mappings[0]); got["channel"] != "27" {
-		t.Errorf("mapping channel = %v, want 27", got["channel"])
+	if got := recordData(t, mappings[0]); got["channel"] != "27" || got["source"] != "nx-jikkyo" || got["channelId"] != "jk1" {
+		t.Errorf("mapping = %v", got)
 	}
 
 	notif, found, err := s.GetSingleton(ColNotification)
@@ -123,8 +122,47 @@ func TestImportHappyPath(t *testing.T) {
 		t.Fatalf("notification singleton = %v, %v", found, err)
 	}
 	settings := recordData(t, Record{Data: notif})
-	if settings["url"] != "https://ntfy.sh/mirakc-rec" || settings["onStart"] != true {
+	if settings["discordWebhookUrl"] != "https://discord.com/api/webhooks/123/abc" || settings["onStart"] != true {
 		t.Errorf("notification settings = %v", settings)
+	}
+}
+
+func TestImportNormalizesLegacyNotificationSettings(t *testing.T) {
+	export := `{
+  "version": 1,
+  "collections": {
+    "keyword-rules": [],
+    "live-comment": [],
+    "notification": {
+      "url": "https://ntfy.sh/mirakc-rec",
+      "token": "tk_abc",
+      "discordWebhookUrl": "https://discord.com/api/webhooks/123/abc",
+      "onSchedule": true,
+      "onStart": true
+    }
+  }
+}`
+	dir := t.TempDir()
+	exportPath := writeExport(t, dir, export)
+	s := newTestStore(t)
+
+	if err := Import(s, exportPath, slog.Default()); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	raw, found, err := s.GetSingleton(ColNotification)
+	if err != nil || !found {
+		t.Fatalf("notification singleton = %v, %v", found, err)
+	}
+	got := recordData(t, Record{Data: raw})
+	if got["discordWebhookUrl"] != "https://discord.com/api/webhooks/123/abc" ||
+		got["onSchedule"] != true || got["onStart"] != true || got["onEnd"] != false {
+		t.Errorf("normalized notification = %v", got)
+	}
+	if _, has := got["url"]; has {
+		t.Errorf("legacy url retained: %v", got)
+	}
+	if _, has := got["token"]; has {
+		t.Errorf("legacy token retained: %v", got)
 	}
 }
 
@@ -183,9 +221,10 @@ func TestImportSkipsInvalidRecords(t *testing.T) {
       {"id": "55555555-5555-4555-8555-555555555555", "keyword": "unknown-field", "channels": [], "genres": [], "enabled": true, "createdAt": 3, "legacy": true}
     ],
     "live-comment": [
-      {"id": "33333333-3333-4333-8333-333333333333", "channel": "27", "assignments": [{"source": "nx-jikkyo", "channelId": "jk1"}], "enabled": true, "createdAt": 4}
+      {"id": "33333333-3333-4333-8333-333333333333", "channel": "27", "source": "nx-jikkyo", "channelId": "jk1", "enabled": true, "createdAt": 4},
+      {"id": "66666666-6666-4666-8666-666666666666", "channel": "27", "assignments": [{"source": "nx-jikkyo", "channelId": "jk1"}], "enabled": true, "createdAt": 5}
     ],
-    "notification": {"url": 5}
+    "notification": {"discordWebhookUrl": 5}
   }
 }`
 	dir := t.TempDir()
@@ -216,9 +255,7 @@ func TestImportSkipsInvalidRecords(t *testing.T) {
 func TestImportNotificationNullMeansNeverSaved(t *testing.T) {
 	export := strings.Replace(happyExport,
 		`"notification": {
-      "url": "https://ntfy.sh/mirakc-rec",
-      "token": "tk_abc",
-      "discordWebhookUrl": "",
+      "discordWebhookUrl": "https://discord.com/api/webhooks/123/abc",
       "onSchedule": true,
       "onStart": true,
       "onEnd": false,

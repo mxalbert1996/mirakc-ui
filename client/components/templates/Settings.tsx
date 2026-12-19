@@ -1,107 +1,139 @@
-import Icon from "../atoms/Icon.tsx";
-import PageHeader from "../organisms/PageHeader.tsx";
-import PlaybackSettings from "../organisms/Settings/PlaybackSettings.tsx";
-import ColorSchemeToggle from "../../islands/ColorSchemeToggle.tsx";
+import type { ReactNode } from "react";
+import { ToastContext } from "../../hooks/use-toast.ts";
+import { useToastView } from "../../hooks/use-toast-view.tsx";
+import type { PageStatus } from "../../lib/page-status.ts";
 import { t } from "../../locales/i18n.ts";
+import SectionTitle from "../atoms/SectionTitle.tsx";
+import Skeleton from "../atoms/Skeleton.tsx";
+import State from "../molecules/State.tsx";
+import DisplaySection, { type DisplaySectionProps } from "../organisms/Settings/DisplaySection.tsx";
+import LiveCommentSection, {
+  type LiveCommentSectionProps,
+} from "../organisms/Settings/LiveCommentSection.tsx";
+import NotificationSection, {
+  type NotificationSectionProps,
+} from "../organisms/Settings/NotificationSection.tsx";
+import PlaybackSettings from "../organisms/Settings/PlaybackSettings.tsx";
 import styles from "./Settings.module.css";
 
+/** 節の取得の状態。ready のときだけ節の props を持つ。 */
+type SectionState<P> =
+  | { status: Exclude<PageStatus, "ready">; onRetry: () => void }
+  | ({ status: "ready"; onRetry: () => void } & P);
+
 type Props = {
-  /** キーワード自動録画の管理ページ (/settings/keywords) へ遷移する。 */
-  onOpenKeywords: () => void;
+  /** 「表示」の節。取得に依らないので常に出す。 */
+  display: DisplaySectionProps;
 
-  /** 通知設定 (/settings/notification) へ遷移する。 */
-  onOpenNotification: () => void;
+  /** 「通知」の節。トーストは template が出すので onToast は要らない。 */
+  notification: SectionState<Omit<NotificationSectionProps, "onToast">>;
 
-  /** 実況連携の設定 (/settings/live-comments) へ遷移する。 */
-  onOpenLiveComments: () => void;
+  /** 「実況コメント」の節。トーストは template が出すので onToast は要らない。 */
+  liveComment: SectionState<Omit<LiveCommentSectionProps, "onToast">>;
 
-  /** 番組表へ戻る。 */
-  onBack: () => void;
-
-  /** 視聴画面 (/watch) へ遷移する。 */
-  onOpenWatch: () => void;
+  /** 重なり (対応の登録・編集のダイアログ) 用のスロット。子ルートの Outlet を流し込む。 */
+  children?: ReactNode;
 };
 
+type FrameProps = {
+  status: PageStatus;
+  onRetry: () => void;
+  /** 節の見出し。loading と error で出す。 */
+  title: string;
+  loadingLabel: string;
+  errorTitle: string;
+  errorDescription: string;
+  /** loading の骨組みの高さ。 */
+  skeletons: string[];
+  ready: ReactNode;
+};
+
+/** 節ごとの枠。ready は節、loading は骨組み、error は取得失敗の表示を出す。 */
+function SectionFrame(props: FrameProps) {
+  if (props.status === "ready") {
+    return <>{props.ready}</>;
+  }
+  if (props.status === "loading") {
+    return (
+      <section className={styles.skeletonSection} role="status" aria-label={props.loadingLabel}>
+        <SectionTitle>{props.title}</SectionTitle>
+        <div className={styles.skeletonBody}>
+          {props.skeletons.map((height) => (
+            <Skeleton key={height} height={height} radius="card" />
+          ))}
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section className={styles.skeletonSection}>
+      <SectionTitle>{props.title}</SectionTitle>
+      <State
+        variant="error"
+        title={props.errorTitle}
+        description={props.errorDescription}
+        onRetry={props.onRetry}
+      />
+    </section>
+  );
+}
+
 /**
- * 設定ポータル。各設定画面へのナビゲーションカードを並べ、その下に
- * ブラウザ単位の再生設定 (HEVC) を置く。
+ * 設定の 1 ページ。どの状態でも同じ 2 列で、左に表示と通知、右に実況コメントを置く。
+ * 通知と実況コメントは取得の状態を節ごとに持ち、片方が読み込み中・失敗でももう片方は出す。
+ * 表示の節 (テーマ) は取得に依らないので状態の分岐の外に置き、状態が変わっても作り直さない。
+ * 節の結果のトーストは、ページで 1 つ持ってここで出す。
  */
 export default function Settings(props: Props) {
-  return (
-    <div className="app-root">
-      <PageHeader
-        icon="settings"
-        title={t("settings.title")}
-        subtitle={t("settings.subtitle")}
-        links={[
-          {
-            icon: "grid_view",
-            label: t("settings.epg"),
-            onClick: props.onBack,
-          },
-          {
-            icon: "live_tv",
-            label: t("watch.open"),
-            onClick: props.onOpenWatch,
-          },
-        ]}
-      >
-        <ColorSchemeToggle />
-      </PageHeader>
+  const { toast, show } = useToastView();
+  const { notification, liveComment } = props;
 
+  return (
+    <>
       <main className={styles.page}>
         <div className={styles.pageInner}>
-          <div className={styles.pageHead}>
-            <h2 className={styles.pageTitle}>{t("settings.title")}</h2>
-            <p className={styles.pageLead}>{t("settings.lead")}</p>
+          <div className={styles.columns}>
+            <div className={styles.column}>
+              <DisplaySection {...props.display} />
+              <PlaybackSettings />
+              <SectionFrame
+                status={notification.status}
+                onRetry={notification.onRetry}
+                title={t("notification.title")}
+                loadingLabel={t("settings.notificationLoading")}
+                errorTitle={t("settings.notificationLoadFailed")}
+                errorDescription={t("settings.notificationLoadFailedDescription")}
+                skeletons={["15.2rem", "22.4rem"]}
+                ready={
+                  notification.status === "ready" && (
+                    <NotificationSection {...notification} onToast={show} />
+                  )
+                }
+              />
+            </div>
+            <div className={styles.column}>
+              <SectionFrame
+                status={liveComment.status}
+                onRetry={liveComment.onRetry}
+                title={t("liveComment.title")}
+                loadingLabel={t("settings.liveCommentLoading")}
+                errorTitle={t("settings.liveCommentLoadFailed")}
+                errorDescription={t("settings.liveCommentLoadFailedDescription")}
+                skeletons={["22.4rem"]}
+                ready={
+                  liveComment.status === "ready" && (
+                    <LiveCommentSection {...liveComment} onToast={show} />
+                  )
+                }
+              />
+            </div>
           </div>
-
-          <div className={styles.grid}>
-            <button type="button" className={styles.card} onClick={props.onOpenKeywords}>
-              <span className={styles.cardTop}>
-                <span className={styles.cardIcon}>
-                  <Icon size={20}>label</Icon>
-                </span>
-                <span className={styles.cardTitle}>{t("keyword.title")}</span>
-                <span className={styles.cardArrow}>
-                  <Icon size={18}>arrow_forward</Icon>
-                </span>
-              </span>
-              <span className={styles.cardDesc}>{t("settings.cards.keyword.description")}</span>
-            </button>
-
-            <button type="button" className={styles.card} onClick={props.onOpenNotification}>
-              <span className={styles.cardTop}>
-                <span className={styles.cardIcon}>
-                  <Icon size={20}>notifications</Icon>
-                </span>
-                <span className={styles.cardTitle}>{t("notification.title")}</span>
-                <span className={styles.cardArrow}>
-                  <Icon size={18}>arrow_forward</Icon>
-                </span>
-              </span>
-              <span className={styles.cardDesc}>
-                {t("settings.cards.notification.description")}
-              </span>
-            </button>
-
-            <button type="button" className={styles.card} onClick={props.onOpenLiveComments}>
-              <span className={styles.cardTop}>
-                <span className={styles.cardIcon}>
-                  <Icon size={20}>forum</Icon>
-                </span>
-                <span className={styles.cardTitle}>{t("liveComment.title")}</span>
-                <span className={styles.cardArrow}>
-                  <Icon size={18}>arrow_forward</Icon>
-                </span>
-              </span>
-              <span className={styles.cardDesc}>{t("settings.cards.liveComment.description")}</span>
-            </button>
-          </div>
-
-          <PlaybackSettings />
         </div>
       </main>
-    </div>
+
+      <ToastContext.Provider value={show}>{props.children}</ToastContext.Provider>
+
+      {toast}
+    </>
   );
 }

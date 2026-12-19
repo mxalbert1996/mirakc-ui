@@ -12,14 +12,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/mxalbert1996/mirakc-ui/server-go/internal/serviceid"
 )
 
 const (
@@ -86,11 +86,24 @@ func setStopWait(d time.Duration) {
 	knobsMu.Unlock()
 }
 
-// UpstreamError is a mirakc fetch failure — switching encoders cannot
-// fix it, so the handler answers with the upstream status verbatim.
-type UpstreamError struct{ Status int }
+// UpstreamError is a mirakc fetch failure — switching encoders cannot fix
+// it, so the handler answers with the upstream status/message.
+type UpstreamError struct {
+	Status  int
+	Message string
+}
 
-func (e *UpstreamError) Error() string { return "Failed to fetch stream from mirakc" }
+func (e *UpstreamError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return "Failed to fetch stream from mirakc"
+}
+
+// ClientAbortError reports a client disconnect while waiting on mirakc.
+type ClientAbortError struct{}
+
+func (*ClientAbortError) Error() string { return "client closed request" }
 
 // Deps are the handler's collaborators; nil Client/Log/Spawn/Probe fall
 // back to the production implementations.
@@ -172,26 +185,54 @@ type attemptOpts struct {
 
 func (h *handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	serviceId := r.PathValue("id")
 
-	// The Deno source builds `new URL(`${mirakcApiUrl}/services/...`)`
-	// here, and with MIRAKC_URL unset the relative string throws out of
-	// the handler before any encoder is probed. Mirror that fail-fast
-	// with the Go port's established unset-URL 500 convention
-	// (mirakc.NewProxy).
 	if h.apiURL == "" {
 		h.log.Error("[transcode] MIRAKC_URL is not set")
-		writeJSONError(w, http.StatusInternalServerError, "MIRAKC_URL is not set")
+		writePlain(w, http.StatusServiceUnavailable, "MIRAKC_URL is not set")
 		return
 	}
+	id, ok := serviceid.Parse(r.PathValue("id"))
+	if !ok {
+		writePlain(w, http.StatusBadRequest, "invalid service id")
+		return
+	}
+	serviceId := strconv.FormatInt(id, 10)
 	streamURL := h.apiURL + "/services/" + url.PathEscape(serviceId) + "/stream?decode=1"
+	if u, err := url.Parse(streamURL); err != nil || u.Scheme == "" || u.Host == "" {
+		h.log.Error(fmt.Sprintf("[transcode] serviceId=%s invalid MIRAKC_URL", serviceId))
+		writePlain(w, http.StatusBadGateway, "Failed to fetch stream from mirakc")
+		return
+	}
 
-	// Integer Number() clamped to >= 0, anything else → 0 (the exact
-	// Deno parse).
 	audioTrackIndex := parseAudioTrack(r.URL.Query().Get("audioTrack"))
 	quality := NormalizeQuality(r.URL.Query().Get("quality"), DefaultQuality)
 	rawMode := r.URL.Query().Get("raw") == "1"
 	preferHevc := r.URL.Query().Get("codec") == "hevc"
+
+	if r.Method == http.MethodHead {
+		v4l2Busy := false
+		for _, encoder := range EncoderChain(preferHevc) {
+			if ctx.Err() != nil {
+				break
+			}
+			if v4l2Busy && encoder != EncoderLibx264 {
+				continue
+			}
+			switch h.probeVideoEncoder(ctx, encoder, quality) {
+			case ProbeBusy:
+				v4l2Busy = true
+				continue
+			case ProbeUnusable:
+				continue
+			}
+			w.Header().Set("Content-Type", "video/mp2t")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		writePlain(w, http.StatusServiceUnavailable, "No usable video encoder found")
+		return
+	}
 
 	// AVE's h264_v4l2m2m and hevc_v4l2m2m share one /dev/video*: after
 	// any v4l2 probe returns busy, skip the remaining v4l2m2m candidates
@@ -225,15 +266,14 @@ func (h *handler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 				writePlain(w, upstream.Status, upstream.Error())
 				return
 			}
-			if ctx.Err() != nil {
-				h.log.Error(fmt.Sprintf(
-					"[transcode] attempt failed (aborted) serviceId=%s encoder=%s error=%v",
-					serviceId, encoder, err))
-			} else {
-				h.log.Error(fmt.Sprintf(
-					"[transcode] attempt failed serviceId=%s encoder=%s: %v",
-					serviceId, encoder, err))
+			var abort *ClientAbortError
+			if errors.As(err, &abort) || ctx.Err() != nil {
+				w.WriteHeader(499)
+				return
 			}
+			h.log.Error(fmt.Sprintf(
+				"[transcode] attempt failed serviceId=%s encoder=%s: %v",
+				serviceId, encoder, err))
 			continue
 		}
 		if a == nil {
@@ -311,16 +351,28 @@ type attempt struct {
 func (h *handler) startAttempt(ctx context.Context, opts attemptOpts) (*attempt, error) {
 	upstream, err := fetchUpstream(ctx, h.fetch, opts.streamURL, h.upstreamWindow, h.clk)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, &ClientAbortError{}
+		}
+		h.log.Error(fmt.Sprintf("[transcode] serviceId=%s upstream fetch failed: %v",
+			opts.serviceId, err))
+		return nil, &UpstreamError{Status: http.StatusBadGateway, Message: "Failed to fetch stream from mirakc"}
+	}
+	if ctx.Err() != nil {
+		upstream.Body.Close()
+		return nil, &ClientAbortError{}
 	}
 	if !statusOK(upstream.StatusCode) {
-		if ctx.Err() == nil {
-			// An abort mid-retry is a client disconnect, not a mirakc failure.
-			h.log.Error(fmt.Sprintf("[transcode] mirakc stream failed serviceId=%s status=%d",
-				opts.serviceId, upstream.StatusCode))
-		}
+		h.log.Error(fmt.Sprintf("[transcode] serviceId=%s upstream status=%d",
+			opts.serviceId, upstream.StatusCode))
 		upstream.Body.Close()
-		return nil, &UpstreamError{Status: upstream.StatusCode}
+		if upstream.StatusCode == http.StatusNotFound {
+			return nil, &UpstreamError{Status: http.StatusNotFound, Message: "mirakc responded with 404"}
+		}
+		return nil, &UpstreamError{
+			Status:  http.StatusBadGateway,
+			Message: fmt.Sprintf("mirakc responded with %d", upstream.StatusCode),
+		}
 	}
 
 	var tsreadex Cmd
@@ -606,43 +658,22 @@ func (h *handler) streamResponse(ctx context.Context, w http.ResponseWriter, a *
 			}
 		}
 		if rerr != nil {
+			if !errors.Is(rerr, io.EOF) {
+				a.stop("ffmpeg stdout error")
+			}
 			return
 		}
 	}
 }
 
-// parseAudioTrack mirrors the Deno parse exactly: Number(param) when it
-// is an integer, clamped to >= 0; anything else (absent included) → 0.
+// parseAudioTrack accepts unsigned decimal digits in the safe-integer
+// range; anything else (absent/invalid) is 0.
 func parseAudioTrack(param string) int {
-	n, ok := jsNumber(param)
-	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
+	n, ok := serviceid.Parse(param)
+	if !ok {
 		return 0
 	}
-	return int(math.Max(0, n))
-}
-
-// jsNumber converts like the JS Number() constructor for the inputs a
-// query string can produce: whitespace-tolerant, hex-prefixed, with
-// exponents (0b/0o binary/octal prefixes are the one divergence —
-// unreachable from the app's own client, which always sends plain
-// integers). ok=false is the JS NaN case.
-func jsNumber(s string) (float64, bool) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return 0, true
-	}
-	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
-		v, err := strconv.ParseUint(s[2:], 16, 64)
-		if err != nil {
-			return 0, false
-		}
-		return float64(v), true
-	}
-	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
-		return 0, false
-	}
-	return v, true
+	return int(n)
 }
 
 // statusOK mirrors the Deno Response.ok range (200–299).

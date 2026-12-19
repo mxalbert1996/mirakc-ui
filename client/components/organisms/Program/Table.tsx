@@ -1,13 +1,13 @@
-import { useState } from "react";
+import type { CSSProperties, Ref } from "react";
 import { Link } from "@tanstack/react-router";
 import type { components } from "../../../lib/api/schema.d.ts";
-import type { GenreKey } from "../../../lib/genre.ts";
-import { genreOf } from "../../../lib/genre.ts";
 import { formatH, formatHm } from "../../../lib/datetime.ts";
-import { serviceLogoUrl } from "../../../lib/service.ts";
-import { defaultWatchSearch } from "../../../lib/watch-search.ts";
+import { watchLinkProps } from "../../../lib/watch-search.ts";
 import ChannelBadge from "../../atoms/ChannelBadge.tsx";
-import ProgramItem from "../../molecules/Program/Item.tsx";
+import Icon from "../../atoms/Icon.tsx";
+import ProgramCell from "../../molecules/Program/Cell.tsx";
+import State from "../../molecules/State.tsx";
+import { t } from "../../../locales/i18n.ts";
 import styles from "./Table.module.css";
 
 type Props = {
@@ -26,202 +26,168 @@ type Props = {
   /** 表示終了日時 (epoch ms)。 */
   displayToMs: number;
 
-  /** 番組を選択する (詳細モーダルを開く)。 */
+  /** 番組を選択する (詳細のパネルを開く)。 */
   setProgram: (program: components["schemas"]["MirakurunProgram"]) => void;
 
   /**
    * 現在時刻。現在時刻ラインの位置に使う。component 内で時計を読まず、
    * データ源 (route) が注入する。
    */
-  currentDate: Temporal.ZonedDateTime;
+  currentEpochMs: number;
+
+  /** スクロールする要素 (表の外枠) への ref。呼び出し側がスクロール位置を戻すのに使う。 */
+  scrollRef?: Ref<HTMLDivElement>;
 };
 
-const GENRE_CLASS: Record<GenreKey, string> = {
-  news: styles.genreNews,
-  sports: styles.genreSports,
-  wideshow: styles.genreWideshow,
-  drama: styles.genreDrama,
-  music: styles.genreMusic,
-  variety: styles.genreVariety,
-  movie: styles.genreMovie,
-  anime: styles.genreAnime,
-  documentary: styles.genreDocumentary,
-  performance: styles.genrePerformance,
-  education: styles.genreEducation,
-  welfare: styles.genreWelfare,
-  other: styles.genreOther,
-};
-
-/** 時刻列の幅 (rem)。 */
-const TIME_COL = 5.6;
-
-/**
- * サービス見出しの ch ロゴ。Mirakurun のロゴ画像は透明部分を持たず、白や
- * ブランド色の背景が絵柄ごと入っているため、下地も余白も足さず絵柄をそのまま
- * 見せる。`hasLogoData` は古いことがある (取得失敗) ので、読み込みに失敗したら
- * 画像ごと消して番号 + 局名だけの見出しに戻す (見出しの高さは固定)。
- */
-function ServiceLogo({ service }: { service: components["schemas"]["MirakurunService"] }) {
-  const [failed, setFailed] = useState(false);
-  const url = serviceLogoUrl(service);
-  if (!url || failed) {
-    return null;
-  }
-  return (
-    <span className={styles.serviceLogo}>
-      <img
-        className={styles.serviceLogoImage}
-        src={url}
-        alt={service.name}
-        loading="lazy"
-        decoding="async"
-        onError={() => setFailed(true)}
-      />
-    </span>
-  );
-}
+const MINUTE_MS = 60 * 1000;
 
 export default function ProgramTable(props: Props) {
   const fromMs = props.displayFromMs;
   const toMs = props.displayToMs;
-  const hourCount = (toMs - fromMs) / (60 * 60 * 1000);
+  const hourCount = Math.round((toMs - fromMs) / (60 * MINUTE_MS));
   const maxEnd = 60 * hourCount;
 
-  const programs = props.programs.filter((program) => {
-    if (!program.name) {
-      return false;
-    }
-    const startAt = program.startAt;
-    const endAt = program.startAt + program.duration;
-    return (startAt > fromMs && startAt < toMs) || (endAt > fromMs && endAt < toMs);
-  });
+  const programs = props.programs.filter(
+    (program) =>
+      program.name && program.startAt < toMs && program.startAt + program.duration > fromMs,
+  );
 
   const services = props.services.filter((service) =>
     programs.some((program) => program.serviceId === service.serviceId),
   );
 
-  const now = props.currentDate.epochMilliseconds;
+  const now = props.currentEpochMs;
   const showNow = fromMs <= now && now < toMs;
-  const nowRow = Math.round((now - fromMs) / (60 * 1000)) + 2;
+  const nowMinutes = (now - fromMs) / MINUTE_MS;
+
+  const stateOf = new Map(
+    props.recordingSchedules.map((schedule) => [schedule.program.id, schedule.state]),
+  );
+
+  // 現在の分の行 (1 始まり)。線は行の上端から、分の端数ぶん下げる。
+  const nowRow = Math.min(Math.floor(nowMinutes), maxEnd - 1) + 1;
+  const nowOffset = nowMinutes - Math.floor(nowMinutes);
+  // 線とチップは現在の分の行に置く高さ 0 の要素で、行の高さに寄与しない。
+  // --now-above / --now-below は、チップを表の内側に収めるのに使う、その行の上と下の最小の高さ (行数)。
+  const nowStyle = {
+    gridRow: nowRow,
+    "--now-offset": nowOffset,
+    "--now-above": nowRow - 1,
+    "--now-below": maxEnd - nowRow + 1,
+  } as CSSProperties;
+
+  if (services.length === 0) {
+    return (
+      <State
+        card={false}
+        title={t("program.noPrograms.title")}
+        description={t("program.noPrograms.description")}
+      />
+    );
+  }
 
   return (
-    <div className={styles.scroll}>
-      <div
-        className={styles.grid}
-        style={{
-          gridTemplateColumns: `${TIME_COL}rem repeat(${Math.max(
-            services.length,
-            1,
-          )}, var(--service-col))`,
-        }}
-      >
-        <div className={styles.cornerHead} />
-
-        {services.map((service, index) => (
-          <Link
-            key={service.id}
-            to="/watch/$serviceId"
-            params={{ serviceId: String(service.id) }}
-            search={defaultWatchSearch}
-            state={{ selected: true }}
-            className={styles.serviceHeader}
-            style={{ gridColumn: `${index + 2} / ${index + 3}` }}
-          >
-            <ServiceLogo service={service} />
-            <span className={styles.serviceHeaderLine}>
+    <div
+      className={styles.scroll}
+      ref={props.scrollRef}
+      style={{ "--hours": hourCount, "--services": services.length } as CSSProperties}
+    >
+      <div className={styles.inner}>
+        <div className={styles.head}>
+          <div className={styles.corner} />
+          {services.map((service) => (
+            <Link
+              key={service.id}
+              {...watchLinkProps(service.id)}
+              className={styles.serviceHeader}
+              aria-label={t("program.watchService", { name: service.name })}
+            >
               <ChannelBadge service={service} size="md" />
-              <span className={styles.serviceHeaderName}>{service.name}</span>
-            </span>
-          </Link>
-        ))}
+              <span className={styles.serviceName}>{service.name}</span>
+              <span className={styles.serviceIcon}>
+                <Icon name="play" size={16} />
+              </span>
+            </Link>
+          ))}
+        </div>
 
-        {services.map((service, index) => (
-          <div
-            key={`guide-${service.id}`}
-            className={styles.columnGuide}
-            style={{
-              left: `calc(${TIME_COL}rem + ${index + 1} * var(--service-col) - 1px)`,
-            }}
-            aria-hidden="true"
-          />
-        ))}
-
-        {[...Array(hourCount)].map((_, hour) => {
-          const hourMs = fromMs + hour * 60 * 60 * 1000;
-          return (
+        {/* 1 分 = 1 行。中身が行の合計より高い番組は、その時間帯の行 (全列で共通) を伸ばす。 */}
+        <div
+          className={styles.body}
+          style={{
+            gridTemplateColumns: `var(--time-col) repeat(${services.length}, var(--column-basis))`,
+            gridTemplateRows: `repeat(${maxEnd}, minmax(var(--minute), auto))`,
+          }}
+        >
+          {services.map((service, index) => (
             <div
-              key={hour}
-              className={styles.timeCell}
-              style={{ gridRow: `${hour * 60 + 2} / ${(hour + 1) * 60 + 2}` }}
-            >
-              <span className={styles.timeNum}>{formatH(hourMs)}</span>
-            </div>
-          );
-        })}
-
-        {programs.map((program) => {
-          const start = (program.startAt - fromMs) / (60 * 1000);
-          const end = (program.startAt + program.duration - fromMs) / (60 * 1000);
-          const serviceIndex = services.findIndex(
-            (service) => service.serviceId === program.serviceId,
-          );
-          if (serviceIndex < 0) {
-            return null;
-          }
-
-          const { key } = genreOf(program);
-          const schedule = props.recordingSchedules.find(
-            (recordingSchedule) => recordingSchedule.program.id === program.id,
-          );
-
-          return (
-            <div
-              key={program.id}
-              className={`${styles.programCell} ${GENRE_CLASS[key]}`}
-              data-mark={schedule?.state}
-              style={{
-                gridRowStart: Math.max(start, 0) + 2,
-                gridRowEnd: Math.min(end, maxEnd) + 2,
-                gridColumn: `${serviceIndex + 2} / ${serviceIndex + 3}`,
-              }}
-              role="button"
-              tabIndex={0}
-              onClick={() => props.setProgram(program)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  props.setProgram(program);
-                }
-              }}
-            >
-              <div className={styles.programContent}>
-                <ProgramItem program={program} state={schedule?.state} />
-              </div>
-            </div>
-          );
-        })}
-
-        {showNow && (
-          <>
-            <div
-              className={styles.nowChip}
-              style={{
-                gridColumn: "1 / 2",
-                gridRow: `${nowRow} / ${nowRow + 1}`,
-              }}
-            >
-              {formatHm(now)}
-            </div>
-            <div
-              className={styles.nowLine}
-              style={{
-                gridColumn: "2 / -1",
-                gridRow: `${nowRow} / ${nowRow + 1}`,
-              }}
+              key={service.id}
+              className={styles.columnLine}
+              style={{ gridColumn: index + 2 }}
               aria-hidden="true"
             />
-          </>
-        )}
+          ))}
+
+          {[...Array(hourCount)].map((_, hour) => (
+            <div
+              key={hour}
+              className={styles.hourRule}
+              style={{ gridRow: `${hour * 60 + 1} / ${hour * 60 + 61}` }}
+              aria-hidden="true"
+            />
+          ))}
+
+          {services.map((service, index) =>
+            programs
+              .filter((program) => program.serviceId === service.serviceId)
+              .flatMap((program) => {
+                // 分の行に丸める。丸めた結果が表の範囲の外なら描かない (行を足してしまうため)。
+                const rawStart = Math.round((program.startAt - fromMs) / MINUTE_MS);
+                const rawEnd = Math.round(
+                  (program.startAt + program.duration - fromMs) / MINUTE_MS,
+                );
+                if (rawStart >= maxEnd || rawEnd <= 0) {
+                  return [];
+                }
+                const start = Math.min(Math.max(rawStart, 0), maxEnd - 1);
+                const end = Math.min(Math.max(rawEnd, start + 1), maxEnd);
+                return [
+                  <div
+                    key={program.id}
+                    className={styles.slot}
+                    data-program-id={program.id}
+                    style={{ gridColumn: index + 2, gridRow: `${start + 1} / ${end + 1}` }}
+                  >
+                    <ProgramCell
+                      program={program}
+                      state={stateOf.get(program.id)}
+                      now={now}
+                      onSelect={() => props.setProgram(program)}
+                    />
+                  </div>,
+                ];
+              }),
+          )}
+
+          {[...Array(hourCount)].map((_, hour) => (
+            <div
+              key={hour}
+              className={styles.hour}
+              style={{ gridRow: `${hour * 60 + 1} / ${hour * 60 + 61}` }}
+            >
+              {formatH(fromMs + hour * 60 * MINUTE_MS)}
+            </div>
+          ))}
+
+          {showNow && (
+            <>
+              <div className={styles.nowChip} data-now="chip" style={nowStyle}>
+                <span className={styles.nowChipLabel}>{formatHm(now)}</span>
+              </div>
+              <div className={styles.nowLine} data-now="line" style={nowStyle} aria-hidden="true" />
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

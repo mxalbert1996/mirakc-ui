@@ -3,8 +3,10 @@ import {
   type NotificationEventKey,
 } from "../../../lib/shared/notification-settings.ts";
 import type { NotificationSettings } from "../../../lib/api/notification-settings.ts";
-import Icon from "../../atoms/Icon.tsx";
+import SectionTitle from "../../atoms/SectionTitle.tsx";
 import ToggleSwitch from "../../atoms/ToggleSwitch.tsx";
+import List from "../../molecules/List.tsx";
+import ListRow from "../../molecules/ListRow.tsx";
 import { t } from "../../../locales/i18n.ts";
 import styles from "./EventToggles.module.css";
 
@@ -12,60 +14,48 @@ type Props = {
   /** 各イベントの ON/OFF。NotificationSettings のトグル部分。 */
   values: Pick<NotificationSettings, NotificationEventKey>;
 
+  /** 保存済みの Webhook URL が空。スイッチを無効にして注記を出す (URL が空でイベントが ON の設定は保存できない)。 */
+  urlMissing?: boolean;
+
+  /** 保存中など、操作を受け付けない状態。 */
+  disabled?: boolean;
+
   /** イベントの ON/OFF を切り替える。 */
   onToggle: (key: NotificationEventKey) => void;
 };
 
-// アイコン・配色はメタデータなので code 側に置く (表示文言は locales)。
-const EVENT_ROWS: Record<NotificationEventKey, { icon: string; tone: string }> = {
-  onSchedule: { icon: "event_available", tone: "schedule" },
-  onStart: { icon: "fiber_manual_record", tone: "start" },
-  onEnd: { icon: "check", tone: "end" },
-  onFail: { icon: "error", tone: "fail" },
-  onRemove: { icon: "event_busy", tone: "remove" },
-};
-
 /**
- * 通知先 (録画イベント) のカード。録画登録・開始・終了・失敗・削除の
+ * 通知するイベント (録画イベント) の一覧。録画登録・開始・終了・失敗・削除の
  * トグル行を NOTIFICATION_EVENT_KEYS の順で描画する。
  */
 export default function EventToggles(props: Props) {
   const anyEnabled = NOTIFICATION_EVENT_KEYS.some((key) => props.values[key]);
 
   return (
-    <section className={styles.card}>
-      <div className={styles.head}>
-        <span className={styles.headIcon}>
-          <Icon size={20}>notifications</Icon>
-        </span>
-        <div>
-          <h2 className={styles.title}>{t("notification.events.title")}</h2>
-          <p className={styles.description}>{t("notification.events.description")}</p>
-        </div>
-      </div>
+    <section>
+      <SectionTitle>{t("notification.events.title")}</SectionTitle>
 
-      <div className={styles.body}>
+      <List className={styles.list}>
         {NOTIFICATION_EVENT_KEYS.map((key) => (
-          <div key={key} className={styles.row}>
-            <span className={`${styles.rowIcon} ${styles[EVENT_ROWS[key].tone]}`}>
-              <Icon size={14}>{EVENT_ROWS[key].icon}</Icon>
-            </span>
-            <span className={styles.rowText}>
-              <span className={styles.rowName}>{t(`notification.events.items.${key}.label`)}</span>
-              <span className={styles.rowDescription}>
-                {t(`notification.events.items.${key}.description`)}
-              </span>
-            </span>
-            <ToggleSwitch
-              checked={props.values[key]}
-              label={t(`notification.events.items.${key}.label`)}
-              onToggle={() => props.onToggle(key)}
-            />
-          </div>
+          <ListRow
+            key={key}
+            title={t(`notification.events.items.${key}.label`)}
+            caption={t(`notification.events.items.${key}.description`)}
+            trailing={
+              <ToggleSwitch
+                checked={props.values[key]}
+                label={t(`notification.events.items.${key}.label`)}
+                disabled={props.disabled || props.urlMissing}
+                className={styles.switch}
+                onToggle={() => props.onToggle(key)}
+              />
+            }
+          />
         ))}
+      </List>
 
-        {!anyEnabled && <p className={styles.hint}>{t("notification.events.none")}</p>}
-      </div>
+      {props.urlMissing && <p className={styles.hint}>{t("notification.events.needUrl")}</p>}
+      {!anyEnabled && <p className={styles.hint}>{t("notification.events.none")}</p>}
     </section>
   );
 }

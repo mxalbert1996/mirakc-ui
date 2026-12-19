@@ -1,20 +1,22 @@
-import { useEffect, useRef, useState } from "react";
-import type {
-  ChangeEvent,
-  FocusEvent as ReactFocusEvent,
-  KeyboardEvent as ReactKeyboardEvent,
-  PointerEvent as ReactPointerEvent,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
+import { createPortal } from "react-dom";
 import type { components } from "../../../lib/api/schema.d.ts";
-import { genreOf, genreVars } from "../../../lib/genre.ts";
 import type { LiveComment } from "../../../lib/live-comment.ts";
-import type { CommentSourceId } from "../../../lib/shared/comment-types.ts";
 import { t } from "../../../locales/i18n.ts";
-import { fetchStreamTicket, withTicketParam } from "../../../lib/api/tickets.ts";
 import Icon from "../../atoms/Icon.tsx";
-import ChannelBadge from "../../atoms/ChannelBadge.tsx";
+import Menu from "../../molecules/Menu.tsx";
 import CommentFeed from "./CommentFeed.tsx";
 import styles from "./Player.module.css";
+import { useAutoHideControls } from "./useAutoHideControls.ts";
+import {
+  getDocumentPictureInPicture,
+  usePictureInPicture,
+  type DocumentPictureInPictureLike,
+} from "./usePictureInPicture.ts";
+import { ignoreRejection, useStreamPlayer } from "./useStreamPlayer.ts";
+import { captureFrame, saveBlob } from "./screenshot.ts";
+import { formatYmdHms, nowEpochMs } from "../../../lib/datetime.ts";
 import { qualities, type Quality } from "../../../lib/shared/quality.ts";
 
 /**
@@ -58,10 +60,7 @@ type Props = {
    */
   serviceSelectedAt: number;
 
-  /** 視聴中の番組 (stage の表示に使う)。 */
-  program?: components["schemas"]["MirakurunProgram"];
-
-  /** 視聴中のサービス (stage の ch バッジに使う)。 */
+  /** 視聴中のサービス (選択済みかの判定に使う)。 */
   service?: components["schemas"]["MirakurunService"];
 
   /**
@@ -70,11 +69,8 @@ type Props = {
    */
   comments?: LiveComment[];
 
-  /** 取得元一覧 (複数あると映像上のコメントに取得元バッジを出す)。 */
-  sources?: CommentSourceId[];
-
   /**
-   * mpegts.js モジュールのローダー。既定は npm 依存 (バンドル済み) からの動的 import。
+   * mpegts.js モジュールのローダー。既定は esm.sh からの動的 import。
    * テスト時はフェイクに差し替えて、外部ストリームライブラリの読み込みを断つ。
    */
   loadMpegts?: () => Promise<typeof import("mpegts.js")>;
@@ -84,60 +80,40 @@ type Props = {
    * テスト時はフェイクに差し替える。
    */
   loadAribb24?: () => Promise<typeof import("aribb24.js")>;
+
+  /**
+   * 全画面にしたあとで画面の向きを横に固定する。既定は Screen Orientation API。
+   * 未対応の環境 (iOS Safari 等) では何もしない。テスト時は差し替える。
+   */
+  lockOrientation?: () => Promise<void>;
+
+  /**
+   * Document Picture-in-Picture API。既定はブラウザの `documentPictureInPicture`。
+   * null (未対応) なら PiP ボタンを出さない。テスト時は差し替える。
+   */
+  documentPictureInPicture?: DocumentPictureInPictureLike | null;
+
+  /**
+   * スクリーンショットの保存。既定はブラウザのダウンロード。テスト時は差し替える。
+   */
+  saveScreenshot?: (blob: Blob, filename: string) => void;
+
+  /** 現在時刻 (epoch ms)。スクリーンショットのファイル名に使う。テスト時は差し替える。 */
+  now?: () => number;
 };
 
-type MpegtsPlayer = {
-  pause: () => void;
-  unload: () => void;
-  detachMediaElement: () => void;
-  destroy: () => void;
-  on: (event: string, handler: (...args: unknown[]) => void) => void;
-  attachMediaElement: (el: HTMLVideoElement) => void;
-  load: () => void;
-  play: () => void | Promise<void>;
-};
-
-type Aribb24Controller = {
-  attachMedia: (media: HTMLVideoElement, container: HTMLElement) => void;
-  detachMedia: () => void;
-  attachFeeder: (feeder: unknown) => void;
-  detachFeeder: () => void;
-  attachRenderer: (renderer: unknown) => void;
-  detachRenderer: (renderer: unknown) => void;
-  show: () => void;
-  hide: () => void;
-};
-
-type Aribb24Renderer = {
-  destroy: () => void;
-};
-
-/** プレイヤーのエラー表示情報。 */
-type PlayerError = {
-  /** 見出し。 */
-  title: string;
-  /** 案内文。 */
-  description?: string;
-  /** エラーコード等の詳細 (モノスペース表示)。 */
-  code?: string;
-  /** 再試行可能か (再試行ボタンを出すか)。 */
-  retryable: boolean;
+const defaultLockOrientation = async (): Promise<void> => {
+  const orientation = typeof screen === "undefined" ? undefined : screen.orientation;
+  if (typeof orientation?.lock !== "function") {
+    return;
+  }
+  await orientation.lock("landscape");
 };
 
 export default function WatchPlayer(props: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const captionContainerRef = useRef<HTMLDivElement>(null);
-  const playerRef = useRef<MpegtsPlayer | null>(null);
-  const aribb24Ref = useRef<{ controller: Aribb24Controller; renderer: Aribb24Renderer } | null>(
-    null,
-  );
-  const [error, setError] = useState<PlayerError | undefined>(undefined);
-  // 受信中 (チューニング / バッファリング) 中は true。streamUrl セット時に true、
-  // <video> の playing で false、waiting で再度 true。実際の再生状態に追従する。
-  const [buffering, setBuffering] = useState(false);
-  // 再試行カウンタ。インクリメントで streamUrl の effect を再実行し再受信する。
-  const [retryNonce, setRetryNonce] = useState(0);
   // autoplay 通過のため初期 muted=true。volume / muted は React state を「真」
   // として useEffect で video element に同期する一方向フロー。volumechange
   // listener は持たない (フルスクリーン等で外部要因で v.muted が変わっても
@@ -147,25 +123,58 @@ export default function WatchPlayer(props: Props) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   // 映像上のコメントオーバーレイの開閉状態。
   const [commentsOpen, setCommentsOpen] = useState(false);
-  // controls の表示状態。マウス移動 / タップで表示し、操作が止まると自動で隠す。
-  const [controlsVisible, setControlsVisible] = useState(false);
-  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // 音声 / 画質のポップメニュー。
-  const [menu, setMenu] = useState<"audio" | "quality" | null>(null);
-  // ポップメニューが開いている間はアイドル自動非表示を止める。
-  const menuOpenRef = useRef(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuAnchorRef = useRef<HTMLButtonElement>(null);
 
-  // captionVisible prop の変化を aribb24 コントローラーに反映
+  // .player は portal で host に描き、PiP ではこの host ごと小窓へ移す。
+  // React の木は変わらないので、<video> と再生ライブラリの接続は張り直さない。
+  const [host] = useState(() => {
+    const el = document.createElement("div");
+    el.className = styles.host;
+    return el;
+  });
+  const hostRef = useRef(host);
+  const slotRef = useRef<HTMLDivElement>(null);
+  const showPlaceholder = !props.streamUrl && !props.service;
+
+  const pip = usePictureInPicture({
+    api:
+      props.documentPictureInPicture === undefined
+        ? getDocumentPictureInPicture()
+        : props.documentPictureInPicture,
+    hostRef,
+    slotRef,
+    getSize: () => {
+      const rect = playerContainerRef.current?.getBoundingClientRect();
+      return {
+        width: Math.round(rect?.width || 640),
+        height: Math.round(rect?.height || 360),
+      };
+    },
+  });
+
+  // host を slot へ置く。PiP 中は小窓にあるので触らない。
+  useLayoutEffect(() => {
+    const slot = slotRef.current;
+    if (slot && !pip.active && host.parentNode !== slot) {
+      slot.append(host);
+    }
+  });
+
+  // Menu は開いている間、その時点の document にリスナを付ける。host が別 document へ
+  // 移ると取り残されるので、出入りのたびに閉じる。
   useEffect(() => {
-    if (!aribb24Ref.current) {
-      return;
+    setMenuOpen(false);
+  }, [pip.active]);
+
+  // ストリームが無くなって slot が消えるときは小窓も閉じる。
+  const { active: pipActive, exit: exitPip } = pip;
+  useEffect(() => {
+    if (showPlaceholder && pipActive) {
+      exitPip();
     }
-    if (props.captionVisible) {
-      aribb24Ref.current.controller.show();
-    } else {
-      aribb24Ref.current.controller.hide();
-    }
-  }, [props.captionVisible]);
+  }, [showPlaceholder, pipActive, exitPip]);
 
   // React state → video element 同期 (一方向)
   useEffect(() => {
@@ -197,7 +206,7 @@ export default function WatchPlayer(props: Props) {
   }, []);
 
   // メディアキー / OS のメディア UI からの一時停止・停止を無効化する。
-  // 上の pause→再生 復帰だけでも停止は防げるが、ここで経路の元を断つことで
+  // `useStreamPlayer` の pause→再生 復帰だけでも停止は防げるが、ここで経路の元を断つことで
   // メディアキー押下時に一瞬止まってから戻るブリップ自体を消す。
   useEffect(() => {
     if (!("mediaSession" in navigator)) {
@@ -224,210 +233,19 @@ export default function WatchPlayer(props: Props) {
     };
   }, []);
 
-  useEffect(() => {
-    if (!props.streamUrl || !videoRef.current || !captionContainerRef.current) {
-      return;
-    }
-
-    setError(undefined);
-    setBuffering(true);
-
-    // effect ガードで非 undefined を通過したストリーム URL。非同期の init() に
-    // narrowed 型で伝える。
-    const streamUrl = props.streamUrl;
-
-    let destroyed = false;
-
-    // 実際の再生状態に追従して受信中オーバーレイを出し入れする。
-    // playing = 映像が流れ始めた / waiting = データ待ちで停止した。
-    const video = videoRef.current;
-    const handlePlaying = () => {
-      if (!destroyed) {
-        setBuffering(false);
-      }
-    };
-    const handleWaiting = () => {
-      if (!destroyed) {
-        setBuffering(true);
-      }
-    };
-    // ライブ配信は一時停止の概念が無く、再生/停止 UI も持たない。メディアキー /
-    // OS のメディア UI など経路を問わず pause された場合は即座に再生へ戻し、
-    // 「止められない」状態を保証する (データ待ちは waiting なので干渉しない)。
-    const handlePause = () => {
-      if (destroyed) {
-        return;
-      }
-      const r = video.play();
-      if (r && typeof r.catch === "function") {
-        r.catch(() => {});
-      }
-    };
-    video.addEventListener("playing", handlePlaying);
-    video.addEventListener("waiting", handleWaiting);
-    video.addEventListener("pause", handlePause);
-
-    const loadMpegts = props.loadMpegts ?? (() => import("mpegts.js"));
-    const loadAribb24 = props.loadAribb24 ?? (() => import("aribb24.js"));
-
-    const init = async () => {
-      const [mpegtsModule, aribb24Module] = await Promise.all([loadMpegts(), loadAribb24()]);
-
-      if (destroyed) {
-        return;
-      }
-
-      const mpegts = mpegtsModule.default;
-
-      if (!mpegts.isSupported()) {
-        setError({ title: t("watch.error.mseNotSupported"), retryable: false });
-        setBuffering(false);
-        return;
-      }
-
-      // mpegts.js も Authorization ヘッダを送れないため、開く直前にワンタイム
-      // チケットを取得して URL に付ける (認証無効なら URL は不変)。effect の再実行
-      // (画質/音声切替・再試行) のたびにここを通り、新たなチケットを取る。
-      const ticket = await fetchStreamTicket();
-      if (destroyed) {
-        return;
-      }
-
-      // mpegts.js プレーヤー初期化
-      const player = mpegts.createPlayer(
-        {
-          type: "mpegts",
-          isLive: true,
-          url: withTicketParam(streamUrl, ticket),
-        },
-        {
-          enableStashBuffer: false,
-          liveBufferLatencyChasing: true,
-          liveBufferLatencyMaxLatency: 5.0,
-          liveBufferLatencyMinRemain: 2.0,
-        },
-      ) as unknown as MpegtsPlayer;
-
-      const mpegtsEvents = (mpegts as unknown as { Events: Record<string, string> }).Events;
-
-      player.on(mpegtsEvents.ERROR, (errorType: unknown, errorDetail: unknown) => {
-        if (!destroyed) {
-          const detail = [errorType, errorDetail]
-            .filter((v): v is string => typeof v === "string" && v.length > 0)
-            .join(" / ");
-          setError({
-            title: t("watch.error.title"),
-            description: t("watch.error.description"),
-            code: detail ? t("watch.error.code", { detail }) : undefined,
-            retryable: true,
-          });
-          setBuffering(false);
-        }
-      });
-
-      // aribb24.js 字幕コントローラー初期化
-      const { Controller, MPEGTSFeeder, CanvasMainThreadRenderer } = aribb24Module;
-      const controller = new Controller() as unknown as Aribb24Controller;
-      const feeder = new MPEGTSFeeder();
-      const renderer = new CanvasMainThreadRenderer() as unknown as Aribb24Renderer;
-
-      controller.attachFeeder(feeder);
-      controller.attachRenderer(renderer);
-      controller.attachMedia(videoRef.current!, captionContainerRef.current!);
-
-      // 字幕表示状態を初期化
-      if (!props.captionVisible) {
-        controller.hide();
-      }
-
-      // mpegts.js の字幕イベントを aribb24.js に流す
-      type PesData = {
-        data: ArrayLike<number>;
-        pts?: number;
-        dts?: number;
-        nearest_pts?: number;
-      };
-
-      player.on(mpegtsEvents.PES_PRIVATE_DATA_ARRIVED, (data: unknown) => {
-        const d = data as PesData;
-        (
-          feeder as unknown as {
-            feedB24: (buf: ArrayBuffer, pts: number, dts: number) => void;
-          }
-        ).feedB24(
-          new Uint8Array(d.data).buffer,
-          (d.pts ?? d.nearest_pts ?? 0) / 1000,
-          (d.dts ?? d.nearest_pts ?? 0) / 1000,
-        );
-      });
-
-      player.on(mpegtsEvents.TIMED_ID3_METADATA_ARRIVED, (data: unknown) => {
-        const d = data as PesData;
-        (
-          feeder as unknown as {
-            feedID3: (buf: ArrayBuffer, pts: number, dts: number) => void;
-          }
-        ).feedID3(
-          new Uint8Array(d.data).buffer,
-          (d.pts ?? d.nearest_pts ?? 0) / 1000,
-          (d.dts ?? d.nearest_pts ?? 0) / 1000,
-        );
-      });
-
-      player.attachMediaElement(videoRef.current!);
-      player.load();
-
-      const playResult = player.play();
-      if (playResult && typeof (playResult as Promise<void>).catch === "function") {
-        (playResult as Promise<void>).catch(() => {
-          // autoplay blocked — user interaction needed
-        });
-      }
-
-      playerRef.current = player;
-      aribb24Ref.current = { controller, renderer };
-    };
-
-    init();
-
-    return () => {
-      destroyed = true;
-
-      video.removeEventListener("playing", handlePlaying);
-      video.removeEventListener("waiting", handleWaiting);
-      video.removeEventListener("pause", handlePause);
-
-      if (aribb24Ref.current) {
-        try {
-          aribb24Ref.current.controller.detachMedia();
-          aribb24Ref.current.controller.detachFeeder();
-          aribb24Ref.current.controller.detachRenderer(aribb24Ref.current.renderer);
-          aribb24Ref.current.renderer.destroy();
-        } catch {
-          // ignore cleanup errors
-        }
-        aribb24Ref.current = null;
-      }
-
-      if (playerRef.current) {
-        try {
-          playerRef.current.pause();
-          playerRef.current.unload();
-          playerRef.current.detachMediaElement();
-          playerRef.current.destroy();
-        } catch {
-          // ignore cleanup errors
-        }
-        playerRef.current = null;
-      }
-    };
-  }, [props.streamUrl, retryNonce]);
-
-  const handleRetry = () => {
-    setError(undefined);
-    setBuffering(true);
-    setRetryNonce((n) => n + 1);
-  };
+  const {
+    error,
+    buffering,
+    retry: handleRetry,
+    getCaptionCanvas,
+  } = useStreamPlayer({
+    streamUrl: props.streamUrl,
+    captionVisible: props.captionVisible,
+    loadMpegts: props.loadMpegts,
+    loadAribb24: props.loadAribb24,
+    videoRef,
+    captionContainerRef,
+  });
 
   const handleToggleMute = () => {
     setMuted((prev) => !prev);
@@ -439,98 +257,14 @@ export default function WatchPlayer(props: Props) {
     setMuted(value === 0);
   };
 
-  const hideControls = () => {
-    menuOpenRef.current = false;
-    setMenu(null);
-    setControlsVisible(false);
-  };
-
-  // ポインタ操作で controls を表示し、2.6 秒操作が無ければ自動で隠す。
-  const scheduleHide = () => {
-    if (hideTimerRef.current !== undefined) {
-      clearTimeout(hideTimerRef.current);
-    }
-    hideTimerRef.current = setTimeout(() => {
-      // メニューを開いている間は隠さない。閉じたときに予約し直す。
-      if (menuOpenRef.current) {
-        return;
-      }
-      hideControls();
-    }, 2600);
-  };
-
-  const revealControls = (e: ReactPointerEvent<HTMLDivElement>) => {
-    // タッチはタップでの開閉に任せる (指の震えで出し入れしない)。
-    if (e.pointerType === "touch") {
-      return;
-    }
-    setControlsVisible(true);
-    scheduleHide();
-  };
-
-  const openMenu = (next: "audio" | "quality") => {
-    menuOpenRef.current = true;
-    setMenu(next);
-  };
-
-  const closeMenu = () => {
-    menuOpenRef.current = false;
-    setMenu(null);
-    scheduleHide();
-  };
-
-  // メニューからフォーカスが外れたら閉じる。開いたまま隠れると
-  // menuOpenRef が立ちっぱなしになり、自動非表示が二度と効かなくなる。
-  const handleMenuBlur = (e: ReactFocusEvent<HTMLDivElement>) => {
-    if (menu === null) {
-      return;
-    }
-    if (e.currentTarget.contains(e.relatedTarget as Node | null)) {
-      return;
-    }
-    closeMenu();
-  };
-
-  const handlePlayerKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape" && menu !== null) {
-      closeMenu();
-    }
-  };
-
-  // video 領域のタップ (touch) は controls の表示を反転する。
-  const handleVideoPointerDown = (e: ReactPointerEvent<HTMLVideoElement>) => {
-    if (e.pointerType !== "touch") {
-      return;
-    }
-    // タッチの開閉はここで完結させる (親のメニュー外クリック処理に渡さない)。
-    e.stopPropagation();
-    if (controlsVisible) {
-      hideControls();
-    } else {
-      setControlsVisible(true);
-    }
-  };
-
-  // メニューを開いたまま外側を押したら閉じる (開きっぱなしで自動非表示が
-  // 止まったままにならないように)。
-  const handlePlayerPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (menu === null) {
-      return;
-    }
-    if ((e.target as Element).closest(`.${styles.menuWrap}`)) {
-      return;
-    }
-    closeMenu();
-  };
-
-  // アンマウント時に自動非表示タイマーを掃除する。
-  useEffect(() => {
-    return () => {
-      if (hideTimerRef.current !== undefined) {
-        clearTimeout(hideTimerRef.current);
-      }
-    };
-  }, []);
+  const {
+    controlsVisible,
+    revealControls,
+    handlePlayerPointerLeave,
+    handleControlsPointerEnter,
+    handleControlsPointerLeave,
+    handleVideoPointerDown,
+  } = useAutoHideControls({ menuOpen, setMenuOpen });
 
   const handleToggleFullscreen = () => {
     const el = playerContainerRef.current;
@@ -538,21 +272,49 @@ export default function WatchPlayer(props: Props) {
       return;
     }
     if (document.fullscreenElement) {
-      const r = document.exitFullscreen();
-      if (r && typeof r.catch === "function") {
-        r.catch(() => {});
-      }
+      ignoreRejection(document.exitFullscreen());
     } else {
-      const r = el.requestFullscreen();
-      if (r && typeof r.catch === "function") {
-        r.catch(() => {});
+      // lock() は全画面であることが前提条件。全画面を抜ければ向きの固定は自動で解ける。
+      const lockOrientation = props.lockOrientation ?? defaultLockOrientation;
+      const entering = el.requestFullscreen?.();
+      if (entering && typeof entering.then === "function") {
+        ignoreRejection(entering.then(() => lockOrientation()));
       }
     }
   };
 
+  const handleScreenshot = async () => {
+    try {
+      const blob = await captureFrame({
+        video: videoRef.current,
+        captionCanvas: props.captionVisible ? getCaptionCanvas() : null,
+      });
+      if (!blob) {
+        console.error("[WatchPlayer] screenshot failed: no frame");
+        return;
+      }
+      const save = props.saveScreenshot ?? saveBlob;
+      const now = props.now ?? nowEpochMs;
+      save(blob, `mirakc-ui-${formatYmdHms(now())}.png`);
+    } catch (e) {
+      console.error("[WatchPlayer] screenshot failed", e);
+    }
+  };
+
+  const handleTogglePip = () => {
+    if (pip.active) {
+      pip.exit();
+      return;
+    }
+    if (document.fullscreenElement) {
+      ignoreRejection(document.exitFullscreen());
+    }
+    void pip.enter();
+  };
+
   // 「チャンネルを選択してください」はストリームも選択中サービスも無いときだけ出す。
   // サービス選択済み (= streamUrl がまだ無いだけ) のときはプレイヤー面を見せる。
-  if (!props.streamUrl && !props.service) {
+  if (showPlaceholder) {
     return (
       <div className={styles.placeholder}>
         <p>{t("watch.selectService")}</p>
@@ -561,12 +323,6 @@ export default function WatchPlayer(props: Props) {
   }
 
   const sliderValue = muted ? 0 : volume;
-  const genre = props.program ? genreOf(props.program) : undefined;
-  const stageBg = genre
-    ? `radial-gradient(120% 120% at 50% 30%, color-mix(in oklab, ${
-        genreVars(genre.key).strong
-      } 42%, #05070b) 0%, #05070b 72%)`
-    : "#05070b";
 
   const audioLabel = (index: number): string => {
     const a = props.audios[index];
@@ -579,117 +335,100 @@ export default function WatchPlayer(props: Props) {
   };
   const audioOptions = props.audios.length > 0 ? props.audios.map((_, i) => i) : [0];
 
-  return (
-    <div className={styles.container}>
-      <div
-        ref={playerContainerRef}
-        className={`${styles.player} ${controlsVisible ? styles.controlsVisible : ""}`}
-        data-controls-visible={controlsVisible}
-        onPointerMove={revealControls}
-        onPointerDown={handlePlayerPointerDown}
-        onKeyDown={handlePlayerKeyDown}
-        tabIndex={0}
-      >
-        <div className={styles.stage} style={{ background: stageBg }} />
-        <video
-          ref={videoRef}
-          className={styles.video}
-          autoPlay
-          muted
-          disablePictureInPicture
-          onPointerDown={handleVideoPointerDown}
-        />
-        <div ref={captionContainerRef} className={styles.captionContainer} />
+  const player = (
+    <div
+      ref={playerContainerRef}
+      className={`${styles.player} ${controlsVisible ? styles.controlsVisible : ""} ${
+        pip.active ? styles.pip : ""
+      }`}
+      onPointerMove={revealControls}
+      onPointerLeave={handlePlayerPointerLeave}
+      tabIndex={0}
+    >
+      <video
+        ref={videoRef}
+        className={styles.video}
+        autoPlay
+        muted
+        disablePictureInPicture
+        onPointerDown={handleVideoPointerDown}
+      />
+      <div ref={captionContainerRef} className={styles.captionContainer} />
 
-        {props.comments !== undefined && (
-          <>
-            <div
-              className={`${styles.comments} ${commentsOpen ? styles.commentsOpen : ""}`}
-              aria-hidden={!commentsOpen}
-            >
-              <CommentFeed
-                comments={props.comments}
-                onVideo
-                showSource={(props.sources?.length ?? 0) > 1}
-              />
-            </div>
+      {props.comments !== undefined && (
+        <>
+          <div
+            className={`${styles.comments} ${commentsOpen ? styles.commentsOpen : ""}`}
+            aria-hidden={!commentsOpen}
+          >
+            <CommentFeed comments={props.comments} onVideo showSource />
+          </div>
+          <button
+            type="button"
+            className={`${styles.commentsToggle} ${commentsOpen ? styles.commentsToggleOpen : ""}`}
+            onClick={() => setCommentsOpen((prev) => !prev)}
+            aria-label={commentsOpen ? t("watch.live.overlayHide") : t("watch.live.overlayShow")}
+            title={t("watch.tab.live")}
+          >
+            <span className={styles.commentsToggleIcon}>
+              <Icon name="chevron-right" size={20} />
+            </span>
+          </button>
+        </>
+      )}
+
+      {buffering && !error && (
+        <div className={styles.buffering} role="status">
+          <div className={styles.bufSpinner} />
+          <span>{t("watch.buffering.label")}</span>
+        </div>
+      )}
+
+      {error && (
+        <div className={styles.playerError} role="alert">
+          <Icon name="triangle-alert" size={32} />
+          <b className={styles.errTitle}>{t("watch.error.title")}</b>
+          {error.description && <span className={styles.errText}>{error.description}</span>}
+          {error.code && <span className={styles.errCode}>{error.code}</span>}
+          {error.retryable && (
+            <button type="button" className={styles.errRetry} onClick={handleRetry}>
+              <Icon name="refresh-cw" size={16} />
+              {t("watch.error.retry")}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div
+        className={styles.controls}
+        onPointerEnter={handleControlsPointerEnter}
+        onPointerLeave={handleControlsPointerLeave}
+      >
+        <div className={styles.ctrlRow}>
+          <div className={`${styles.group} ${styles.volumeGroup}`}>
             <button
               type="button"
-              className={`${styles.commentsToggle} ${
-                commentsOpen ? styles.commentsToggleOpen : ""
-              }`}
-              onClick={() => setCommentsOpen((prev) => !prev)}
-              aria-label={commentsOpen ? t("watch.live.overlayHide") : t("watch.live.overlayShow")}
-              title={t("watch.tab.live")}
+              className={styles.cbtn}
+              onClick={handleToggleMute}
+              aria-label={muted ? t("watch.player.unmute") : t("watch.player.mute")}
             >
-              <span className={styles.commentsToggleIcon}>
-                <Icon size={20}>chevron_right</Icon>
-              </span>
+              <Icon name={sliderValue === 0 ? "volume-x" : "volume-2"} size={22} />
             </button>
-          </>
-        )}
-
-        {buffering && !error && (
-          <div className={styles.buffering}>
-            <div className={styles.bufInner}>
-              <div className={styles.bufSpinner} />
-              <div className={styles.bufLabel}>
-                {props.service && <ChannelBadge service={props.service} size="sm" />}
-                {props.service
-                  ? t("watch.buffering.receiving", { name: props.service.name })
-                  : t("watch.buffering.receivingUnknown")}
-                <span className={styles.bufDots}>
-                  <i />
-                  <i />
-                  <i />
-                </span>
-              </div>
-            </div>
+            <input
+              type="range"
+              className={styles.volumeSlider}
+              min={0}
+              max={1}
+              step={0.01}
+              value={sliderValue}
+              onChange={handleVolumeInput}
+              aria-label={t("watch.player.volume")}
+            />
           </div>
-        )}
 
-        {error && (
-          <div className={styles.playerError} role="alert">
-            <div className={styles.errInner}>
-              <span className={styles.errIc}>
-                <Icon size={32}>warning</Icon>
-              </span>
-              <h3 className={styles.errTitle}>{error.title}</h3>
-              {error.description && <p className={styles.errText}>{error.description}</p>}
-              {error.code && <span className={styles.errCode}>{error.code}</span>}
-              {error.retryable && (
-                <button type="button" className={styles.errRetry} onClick={handleRetry}>
-                  <Icon size={18}>refresh</Icon>
-                  {t("watch.error.retry")}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+          <span className={styles.spacer} />
 
-        <div className={styles.controls}>
-          <div className={styles.ctrlRow}>
-            <div className={styles.volumeGroup}>
-              <button
-                type="button"
-                className={styles.cbtn}
-                onClick={handleToggleMute}
-                aria-label={muted ? t("watch.player.unmute") : t("watch.player.mute")}
-              >
-                <Icon size={22}>{sliderValue === 0 ? "volume_off" : "volume_up"}</Icon>
-              </button>
-              <input
-                type="range"
-                className={styles.volumeSlider}
-                min={0}
-                max={1}
-                step={0.01}
-                value={sliderValue}
-                onChange={handleVolumeInput}
-                aria-label={t("watch.player.volume")}
-              />
-            </div>
-
+          <div className={styles.group}>
             <button
               type="button"
               className={`${styles.cbtn} ${styles.cc} ${props.captionVisible ? styles.ccOn : ""}`}
@@ -697,86 +436,101 @@ export default function WatchPlayer(props: Props) {
               aria-label={props.captionVisible ? t("watch.caption.hide") : t("watch.caption.show")}
               aria-pressed={props.captionVisible}
             >
-              <Icon size={24}>closed_caption</Icon>
+              <Icon name="captions" size={24} />
             </button>
 
-            <span className={styles.spacer} />
-
-            <div className={styles.menuWrap} onBlur={handleMenuBlur}>
+            <div className={styles.menuWrap}>
               <button
+                ref={menuAnchorRef}
                 type="button"
                 className={`${styles.cbtn} ${styles.txt}`}
-                onClick={() => (menu === "audio" ? closeMenu() : openMenu("audio"))}
-                aria-label={t("watch.audio.label")}
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-label={t("watch.settings.label")}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
               >
-                {audioLabel(props.audioTrackIndex)}
-              </button>
-              {menu === "audio" && (
-                <div className={styles.popmenu} onMouseLeave={closeMenu}>
-                  <div className={styles.popHead}>{t("watch.audio.label")}</div>
-                  {audioOptions.map((i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      className={`${styles.popOpt} ${
-                        i === props.audioTrackIndex ? styles.popOptActive : ""
-                      }`}
-                      onClick={() => {
-                        props.onAudioTrackChange(i);
-                        closeMenu();
-                      }}
-                    >
-                      {audioLabel(i)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className={styles.menuWrap} onBlur={handleMenuBlur}>
-              <button
-                type="button"
-                className={`${styles.cbtn} ${styles.txt}`}
-                onClick={() => (menu === "quality" ? closeMenu() : openMenu("quality"))}
-                aria-label={t("watch.quality.label")}
-              >
+                <Icon name="sliders-horizontal" size={22} />
                 {props.quality}
               </button>
-              {menu === "quality" && (
-                <div className={styles.popmenu} onMouseLeave={closeMenu}>
-                  <div className={styles.popHead}>{t("watch.quality.label")}</div>
-                  {qualities.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      className={`${styles.popOpt} ${
-                        q === props.quality ? styles.popOptActive : ""
-                      }`}
-                      onClick={() => {
-                        props.onQualityChange(q);
-                        closeMenu();
-                      }}
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <Menu
+                open={menuOpen}
+                onClose={() => setMenuOpen(false)}
+                label={t("watch.settings.label")}
+                placement="top"
+                align="end"
+                tone="video"
+                anchorRef={menuAnchorRef}
+                groups={[
+                  {
+                    label: t("watch.quality.label"),
+                    // qualities は低い順。メニューは高い順 (canvas と同じ) に並べる。
+                    options: [...qualities].reverse().map((q) => ({ value: q, label: q })),
+                    value: props.quality,
+                    onSelect: (value) => props.onQualityChange(value as Quality),
+                  },
+                  {
+                    label: t("watch.audio.label"),
+                    options: audioOptions.map((i) => ({
+                      value: String(i),
+                      label: audioLabel(i),
+                    })),
+                    value: String(props.audioTrackIndex),
+                    onSelect: (value) => props.onAudioTrackChange(Number(value)),
+                  },
+                ]}
+              />
             </div>
 
             <button
               type="button"
               className={styles.cbtn}
-              onClick={handleToggleFullscreen}
-              aria-label={
-                isFullscreen ? t("watch.player.exitFullscreen") : t("watch.player.fullscreen")
-              }
+              onClick={handleScreenshot}
+              aria-label={t("watch.player.screenshot")}
             >
-              <Icon size={22}>{isFullscreen ? "fullscreen_exit" : "fullscreen"}</Icon>
+              <Icon name="camera" size={22} />
             </button>
+
+            {pip.supported && (
+              <button
+                type="button"
+                className={styles.cbtn}
+                onClick={handleTogglePip}
+                aria-label={pip.active ? t("watch.player.exitPip") : t("watch.player.pip")}
+              >
+                <Icon name="picture-in-picture-2" size={22} />
+              </button>
+            )}
+
+            {!pip.active && (
+              <button
+                type="button"
+                className={styles.cbtn}
+                onClick={handleToggleFullscreen}
+                aria-label={
+                  isFullscreen ? t("watch.player.exitFullscreen") : t("watch.player.fullscreen")
+                }
+              >
+                <Icon name={isFullscreen ? "minimize" : "maximize"} size={22} />
+              </button>
+            )}
           </div>
         </div>
       </div>
+    </div>
+  );
+
+  return (
+    <div className={styles.container}>
+      <div ref={slotRef} />
+      {pip.active && (
+        <div className={styles.pipNotice}>
+          <p>{t("watch.player.pipActive")}</p>
+          <button type="button" className={styles.errRetry} onClick={pip.exit}>
+            {t("watch.player.exitPip")}
+          </button>
+        </div>
+      )}
+      {createPortal(player, host)}
     </div>
   );
 }

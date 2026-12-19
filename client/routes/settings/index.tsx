@@ -1,27 +1,6 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect } from "react";
-import { t } from "../../locales/i18n.ts";
-import SettingsTemplate from "../../components/templates/Settings.tsx";
+import { createFileRoute } from "@tanstack/react-router";
 
+// 設定の本体は親のレイアウト (routes/settings.tsx) が描く。ここは何も描かない。
 export const Route = createFileRoute("/settings/")({
-  component: SettingsPage,
+  component: () => null,
 });
-
-/** 設定ポータル。各設定画面 (/settings/*) への入口。 */
-function SettingsPage() {
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    document.title = t("settings.title");
-  }, []);
-
-  return (
-    <SettingsTemplate
-      onOpenKeywords={() => navigate({ to: "/settings/keywords" })}
-      onOpenNotification={() => navigate({ to: "/settings/notification" })}
-      onOpenLiveComments={() => navigate({ to: "/settings/live-comments" })}
-      onOpenWatch={() => navigate({ to: "/watch" })}
-      onBack={() => navigate({ to: "/" })}
-    />
-  );
-}

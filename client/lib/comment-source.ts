@@ -5,7 +5,7 @@
  * locales (liveComment.source.*) から引く ([[表示文言は全て locales]] に準拠)。
  * source 識別子は server の CommentSourceId と同一。
  */
-import type { CommentSourceId } from "./shared/comment-types.ts";
+import type { CommentSourceId } from "./shared/comments/types.ts";
 import { t } from "../locales/i18n.ts";
 
 /** 取得元の表示順 (フィルタチップ・コメントバッジ)。 */

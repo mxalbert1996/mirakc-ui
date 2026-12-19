@@ -3,7 +3,7 @@ import { type ChannelType, channelTypeLabel } from "../../../lib/service.ts";
 import { t } from "../../../locales/i18n.ts";
 import ChannelTypeTabList from "../../molecules/Program/ChannelTypeTabList.tsx";
 import ChannelRow from "../../molecules/Watch/ChannelRow.tsx";
-import Empty from "../../molecules/Empty.tsx";
+import State from "../../molecules/State.tsx";
 import styles from "./SelectTab.module.css";
 
 type Service = components["schemas"]["MirakurunService"];
@@ -42,11 +42,12 @@ export default function SelectTab(props: Props) {
         <ChannelTypeTabList
           channelType={props.channelType}
           onChangeChannelType={props.onChangeChannelType}
+          block
         />
       </div>
       {props.channels.length === 0 ? (
-        <Empty
-          compact
+        <State
+          card={false}
           title={t("watch.empty.title", {
             channelType: channelTypeLabel(props.channelType),
           })}

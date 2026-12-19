@@ -1,72 +1,8 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
-import {
-  DEFAULT_NOTIFICATION_SETTINGS,
-  fetchNotificationSettings,
-  type NotificationSettingsInput,
-  saveNotificationSettings,
-  sendTestDiscord,
-  sendTestNtfy,
-} from "../../lib/api/notification-settings.ts";
-import { t } from "../../locales/i18n.ts";
-import LoadingTemplate from "../../components/templates/Loading.tsx";
-import NotificationTemplate from "../../components/templates/Notification.tsx";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
+// 通知は設定の 1 ページに移った。古い URL (/settings/notification) は新しい場所へ寄せる。
 export const Route = createFileRoute("/settings/notification")({
-  component: NotificationSettingsPage,
+  beforeLoad: () => {
+    throw redirect({ to: "/settings" });
+  },
 });
-
-/**
- * 通知設定ページ (ntfy / Discord)。設定の取得・保存・テスト送信を行い、表示は
- * templates/Notification に委ねる。/api/notification-settings は
- * mirakc-ui 自身の API のため $api ではなく素の TanStack Query を使う。
- */
-function NotificationSettingsPage() {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-
-  useEffect(() => {
-    document.title = t("notification.title");
-  }, []);
-
-  const settings = useQuery({
-    queryKey: ["notification-settings"],
-    queryFn: () => fetchNotificationSettings(),
-  });
-
-  const save = useMutation({
-    mutationFn: (input: NotificationSettingsInput) => saveNotificationSettings(input),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notification-settings"] }),
-  });
-  const testNtfy = useMutation({
-    mutationFn: (target: { url: string; token: string }) => sendTestNtfy(target),
-  });
-  const testDiscord = useMutation({
-    mutationFn: (target: { webhookUrl: string }) => sendTestDiscord(target),
-  });
-
-  if (settings.isPending) {
-    return <LoadingTemplate label={t("notification.loading")} />;
-  }
-
-  return (
-    <NotificationTemplate
-      settings={settings.data ?? DEFAULT_NOTIFICATION_SETTINGS}
-      saving={save.isPending}
-      testing={testNtfy.isPending || testDiscord.isPending}
-      onSave={async (input) => {
-        await save.mutateAsync(input);
-      }}
-      onTestNtfy={async (target) => {
-        await testNtfy.mutateAsync(target);
-      }}
-      onTestDiscord={async (target) => {
-        await testDiscord.mutateAsync(target);
-      }}
-      onBackToSettings={() => navigate({ to: "/settings" })}
-      onOpenWatch={() => navigate({ to: "/watch" })}
-      onBack={() => navigate({ to: "/" })}
-    />
-  );
-}

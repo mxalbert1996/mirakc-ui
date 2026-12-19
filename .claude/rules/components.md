@@ -72,7 +72,7 @@
 
 ## 9. 日時は Date を使わず Temporal を使う
 
-- 日時の整形・計算には `Date` / `@std/datetime` を使わず、グローバルの `Temporal` を使う（ポリフィルは入れず、モダンブラウザ前提）。
+- 日時の整形・計算には `Date` / `@std/datetime` を使わず、グローバルの `Temporal` を使う（ブラウザはモダンブラウザ前提。テスト環境の Node には `client/lib/test-setup.ts` で `temporal-polyfill` を登録する）。
 - 適用範囲は `client/components/` 配下と、それが使う共有 lib（`client/lib/datetime.ts` 等の時刻ユーティリティ）。`client/routes/` ・ `client/islands/` ・ URL 状態（`?d=` のタイムスタンプ等）は現状の `Date` / epoch ms を維持する。
 - 「瞬間」（番組の開始/終了時刻など）の入力は mirakc API と同じく **epoch ミリ秒（number）** で受け取り、内部で `Temporal`（ローカルタイムゾーンの `ZonedDateTime`）に変換して整形・比較する。整形ロジックは共有 lib `client/lib/datetime.ts` に集約する（`formatHm` / `formatMd` / `formatMdHm` / `nowEpochMs` 等）。
 - 「日（カレンダー日）」を前後させる入出力（日付ピッカー等）は、**タイムゾーンを保持する `Temporal.ZonedDateTime`** を型として使う。`Temporal.PlainDate` は使わない（TZ を落とし、Date / epoch ms との変換が曖昧になるため）。

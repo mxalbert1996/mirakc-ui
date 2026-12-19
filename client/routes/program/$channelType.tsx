@@ -1,32 +1,35 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../lib/api/schema.d.ts";
+import { recordingHistoryQuery } from "../../lib/api/queries.ts";
+import { mergeForProgramTable } from "../../lib/recording-schedules.ts";
 import {
-  CHANNEL_TYPES,
   type ChannelType,
   DEFAULT_CHANNEL_TYPE,
+  isChannelType,
+  parseProgramId,
   serviceOfProgram,
 } from "../../lib/service.ts";
 import { useProgramQueries } from "../../hooks/use-program-queries.ts";
 import { useSlimPrograms } from "../../hooks/use-slim-programs.ts";
+import { useDocumentTitle } from "../../hooks/use-document-title.ts";
 import { useNow } from "../../hooks/use-now.ts";
 import { nowEpochMs, startOfHourEpochMs, zonedFromEpochMs } from "../../lib/datetime.ts";
+import { refetchFailed, resolvePageStatus } from "../../lib/query-status.ts";
 import { t } from "../../locales/i18n.ts";
-import LoadingTemplate from "../../components/templates/Loading.tsx";
+import ProgramDetail from "../../islands/ProgramDetail.tsx";
 import ProgramTemplate from "../../components/templates/Program.tsx";
 
 type Program = components["schemas"]["MirakurunProgram"];
 
-/** ?d=<epoch ms> 日付。子ルート (詳細・検索) にも継承される。 */
-type ProgramSearch = { d?: number };
+/**
+ * ?d=<epoch ms> 日付、?program=<番組の id> 番組詳細。
+ */
+type ProgramSearch = { d?: number; program?: number };
 
 /** 既定の表示基準 (本日の現在時。分秒は切り捨て) の epoch ms。 */
 function defaultTargetMs(): number {
   return startOfHourEpochMs(nowEpochMs());
-}
-
-function isChannelType(value: string): value is ChannelType {
-  return (CHANNEL_TYPES as readonly string[]).includes(value);
 }
 
 export const Route = createFileRoute("/program/$channelType")({
@@ -41,44 +44,44 @@ export const Route = createFileRoute("/program/$channelType")({
   },
   validateSearch: (search: Record<string, unknown>): ProgramSearch => ({
     d: search.d !== undefined && Number.isInteger(Number(search.d)) ? Number(search.d) : undefined,
+    program: parseProgramId(search.program),
   }),
   component: ProgramLayout,
 });
 
 /**
- * 番組表レイアウト。ツールバー + グリッド (番組表) を描画し、詳細 / 検索モーダルは
- * 子ルートが `<Outlet/>` としてこの上に重なる。
+ * 番組表レイアウト。ツールバー + グリッド (番組表) を描画し、番組詳細は ?program= を受けた
+ * `ProgramDetail` として、表の右端に重なる。
  */
 function ProgramLayout() {
   const { channelType: rawChannelType } = Route.useParams();
-  const { d } = Route.useSearch();
+  const { d, program } = Route.useSearch();
   const navigate = Route.useNavigate();
 
-  // beforeLoad で検証済みのため channel type として確定できる。
-  const channelType = rawChannelType as ChannelType;
+  // beforeLoad で検証済み。既定への寄せは型を絞るためで、通らない。
+  const channelType = isChannelType(rawChannelType) ? rawChannelType : DEFAULT_CHANNEL_TYPE;
 
-  useEffect(() => {
-    document.title = t("program.title");
-  }, []);
+  useDocumentTitle(t("program.title"));
 
-  // ?d= の値も含め「時」で切り捨てる — 表示窓 (templates/Program は startOfHour
-  // 基準) と slim 窓の端を揃え、窓の頭の番組が落ちるのを防ぐ。
   const targetMs = startOfHourEpochMs(d ?? defaultTargetMs());
 
   // 現在時刻ラインを分単位で追従させるため 1 分ごとに進める。
-  const currentDate = zonedFromEpochMs(useNow(60_000));
+  const currentEpochMs = useNow(60_000);
 
   const { services, recordingSchedules } = useProgramQueries();
 
   // 表示日 (targetMs) の 24 時間ぶんを slim 一覧で取得する。窓の端は「時」で
   // 切り捨て済みのため、?d= の更新 (日付移動) 以外でキーは変わらない。
-  // 窓との重複判定はサーバ側と同じ式なので、Table の重複フィルタは二重掛けで無害。
   const programs = useSlimPrograms({
     from: targetMs,
     to: targetMs + 24 * 60 * 60 * 1000,
   });
 
-  // 日付変更は ?d= を更新する。レイアウトのパスへ戻す (モーダルは閉じる)。
+  // mirakc の録画の履歴。finished・failed は予約の一覧でなく履歴にある版がある。失敗・取得中は履歴なし。
+  const history = useQuery(recordingHistoryQuery);
+  const schedulesWithHistory = mergeForProgramTable(recordingSchedules.data ?? [], history.data);
+
+  // 日付変更は ?d= を更新する。レイアウトのパスへ戻す (詳細は閉じる)。
   const handleSetTargetDate = (date: Temporal.ZonedDateTime) => {
     navigate({
       to: "/program/$channelType",
@@ -87,66 +90,65 @@ function ProgramLayout() {
     });
   };
 
-  // channel type 切替はパスを変える (詳細・検索モーダルは閉じる)。
+  // channel type 切替はパスを変える (詳細は閉じる)。
   const handleChangeChannelType = (next: ChannelType) => {
     navigate({
       to: "/program/$channelType",
       params: { channelType: next },
-      search: (prev) => prev,
+      search: (prev) => ({ ...prev, program: undefined }),
     });
   };
 
-  // 番組セルのクリック = 詳細モーダル (子ルート) へ。番組の属する channel type に
+  // 番組セルのクリック = 詳細のパネルを開く (?program=)。番組の属する channel type に
   // 合わせて遷移する。
   const handleSelectProgram = (program: Program) => {
     const service = serviceOfProgram(services.data ?? [], program);
     const nextChannelType = service?.channel.type ?? channelType;
     navigate({
-      to: "/program/$channelType/$programId",
-      params: { channelType: nextChannelType, programId: String(program.id) },
-      search: (prev) => prev,
+      to: "/program/$channelType",
+      params: { channelType: nextChannelType },
+      search: (prev) => ({ ...prev, program: program.id }),
     });
   };
 
-  // 検索モーダル (子ルート) へ。
-  const handleOpenSearch = () => {
+  // 詳細を閉じる = ?program= を落とす。?d= は保つ。
+  const handleCloseDetail = () => {
     navigate({
-      to: "/program/$channelType/search",
+      to: "/program/$channelType",
       params: { channelType },
-      search: (prev) => prev,
+      search: (prev) => ({ ...prev, program: undefined }),
     });
   };
 
-  // 設定ポータルへ (キーワード自動録画もここから辿る)。
-  const handleOpenSettings = () => {
-    navigate({ to: "/settings" });
+  // 録画予約の取得の失敗はページをエラーにしない (予約の印が出ないだけ)。
+  const status = resolvePageStatus([services, programs]);
+  const handleRetry = () => {
+    refetchFailed([services, programs]);
   };
 
-  // 視聴画面へ。
-  const handleOpenWatch = () => {
-    navigate({ to: "/watch" });
+  // 「現在」= ?d= を落とし、既定 (今の時の頭から 24 時間) へ戻す。?program= は保つ。
+  const handleNow = () => {
+    navigate({ search: (prev) => ({ ...prev, d: undefined }) });
   };
-
-  if (services.isPending || programs.isPending) {
-    return <LoadingTemplate label={t("program.loading")} />;
-  }
 
   return (
     <ProgramTemplate
+      status={status}
+      onRetry={handleRetry}
+      onNow={handleNow}
       services={services.data ?? []}
       programs={programs.data ?? []}
-      recordingSchedules={recordingSchedules.data ?? []}
+      recordingSchedules={schedulesWithHistory}
       targetDate={zonedFromEpochMs(targetMs)}
       setTargetDate={handleSetTargetDate}
-      currentDate={currentDate}
+      currentEpochMs={currentEpochMs}
       channelType={channelType}
       onChangeChannelType={handleChangeChannelType}
       onSelectProgram={handleSelectProgram}
-      onOpenSearch={handleOpenSearch}
-      onOpenWatch={handleOpenWatch}
-      onOpenSettings={handleOpenSettings}
+      selectedProgramId={program}
     >
       <Outlet />
+      <ProgramDetail programId={program} onClose={handleCloseDetail} />
     </ProgramTemplate>
   );
 }

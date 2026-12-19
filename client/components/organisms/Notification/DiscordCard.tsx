@@ -1,16 +1,15 @@
+import Button from "../../atoms/Button.tsx";
+import Card from "../../atoms/Card.tsx";
+import SectionTitle from "../../atoms/SectionTitle.tsx";
 import Icon from "../../atoms/Icon.tsx";
+import Input from "../../atoms/Input.tsx";
+import Field from "../../molecules/Field.tsx";
 import { t } from "../../../locales/i18n.ts";
 import styles from "./DiscordCard.module.css";
 
 type Props = {
-  /** Discord の Incoming Webhook URL (入力中の draft。保存済み値はクライアントに返らない)。 */
+  /** Discord の Incoming Webhook URL。 */
   webhookUrl: string;
-
-  /** Webhook URL が保存済みか。true なら「設定済み」バッジを出す。 */
-  webhookUrlSet: boolean;
-
-  /** Webhook URL を保存時に削除する予定か。true ならバッジが「削除予定」になる。 */
-  webhookUrlClearPending: boolean;
 
   /** URL のエラー種別。undefined ならヒントを表示する。 */
   urlError?: "invalid" | "required";
@@ -21,87 +20,54 @@ type Props = {
   /** テスト送信中。 */
   testing: boolean;
 
-  onChangeWebhookUrl: (url: string) => void;
+  /** 「保存」ボタンの活性 (下書きが保存済みと違い、検証を通り、保存中でないとき)。 */
+  saveEnabled: boolean;
 
-  /** クリア予定の切替。ON で draft を空にして null 送信、再クリックで復元。 */
-  onToggleWebhookClear: () => void;
+  onChangeWebhookUrl: (url: string) => void;
   onTest: () => void;
+  onSave: () => void;
 };
 
-/** Discord 送信先カード。Incoming Webhook URL とテスト送信。 */
+/** Discord 送信先カード。Incoming Webhook URL と、テスト送信・保存のボタン。 */
 export default function DiscordCard(props: Props) {
   return (
-    <section className={styles.card}>
-      <div className={styles.head}>
-        <span className={styles.headIcon}>
-          <Icon size={20}>forum</Icon>
-        </span>
-        <div>
-          <h2 className={styles.title}>{t("notification.discord.title")}</h2>
-          <p className={styles.description}>{t("notification.discord.description")}</p>
-        </div>
-      </div>
-
-      <div className={styles.body}>
-        <div className={styles.field}>
-          <div className={styles.fieldHead}>
-            <span className={styles.fieldLabel}>{t("notification.discord.url")}</span>
-            {props.webhookUrlSet && (
-              <span className={props.webhookUrlClearPending ? styles.setTagPending : styles.setTag}>
-                <Icon size={12}>{props.webhookUrlClearPending ? "delete" : "check_circle"}</Icon>
-                {props.webhookUrlClearPending
-                  ? t("notification.discord.urlClearPending")
-                  : t("notification.discord.urlConfigured")}
-              </span>
-            )}
-            {props.webhookUrlSet && props.webhookUrl === "" && (
-              <button
-                type="button"
-                className={styles.clearButton}
-                onClick={props.onToggleWebhookClear}
-              >
-                {props.webhookUrlClearPending
-                  ? t("notification.discord.clearCancel")
-                  : t("notification.discord.clear")}
-              </button>
-            )}
-          </div>
-          <input
-            type="password"
-            className={`${styles.input} ${props.urlError !== undefined ? styles.inputBad : ""}`}
-            value={props.webhookUrl}
-            placeholder={
-              props.webhookUrlSet
-                ? t("notification.discord.urlConfiguredPlaceholder")
-                : t("notification.discord.urlPlaceholder")
-            }
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(event) => props.onChangeWebhookUrl(event.target.value)}
-          />
-          {props.urlError === "invalid" ? (
-            <p className={styles.fieldError}>{t("notification.discord.urlInvalid")}</p>
-          ) : props.urlError === "required" ? (
-            <p className={styles.fieldError}>{t("notification.discord.urlRequired")}</p>
-          ) : (
-            <p className={styles.fieldHint}>{t("notification.discord.urlHint")}</p>
-          )}
-        </div>
-      </div>
-
-      <div className={styles.foot}>
-        <button
-          type="button"
-          className={styles.testButton}
-          disabled={!props.testEnabled || props.testing}
-          onClick={props.onTest}
+    <section>
+      <SectionTitle>{t("notification.discord.title")}</SectionTitle>
+      <Card className={styles.card}>
+        <Field
+          label={t("notification.discord.url")}
+          hint={t("notification.discord.urlHint")}
+          error={
+            props.urlError === "invalid"
+              ? t("notification.discord.urlInvalid")
+              : props.urlError === "required"
+                ? t("notification.discord.urlRequired")
+                : undefined
+          }
         >
-          <Icon size={15} spin={props.testing}>
-            {props.testing ? "progress_activity" : "send"}
-          </Icon>
-          {t("notification.discord.test")}
-        </button>
-      </div>
+          {(control) => (
+            <Input
+              {...control}
+              mono
+              type="text"
+              value={props.webhookUrl}
+              placeholder={t("notification.discord.urlPlaceholder")}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(event) => props.onChangeWebhookUrl(event.target.value)}
+            />
+          )}
+        </Field>
+        <div className={styles.foot}>
+          <Button disabled={!props.testEnabled || props.testing} onClick={props.onTest}>
+            <Icon name={props.testing ? "loader-circle" : "send"} size={16} spin={props.testing} />
+            {t("notification.discord.test")}
+          </Button>
+          <Button variant="primary" disabled={!props.saveEnabled} onClick={props.onSave}>
+            {t("notification.save")}
+          </Button>
+        </div>
+      </Card>
     </section>
   );
 }
