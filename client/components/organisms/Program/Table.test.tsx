@@ -210,6 +210,30 @@ describe("ProgramTable", () => {
     expect(screen.queryByText("範囲外")).toBeNull();
   });
 
+  it("同じ serviceId でも networkId が違う局の番組は同じ列に描かない", async () => {
+    const service = sampleServices[0];
+    const startAt = fromMs + 60 * 60 * 1000;
+    const own: Program = {
+      ...programs[0],
+      id: 940,
+      name: "自局の番組",
+      networkId: service.networkId,
+      serviceId: service.serviceId,
+      startAt,
+    };
+    const other: Program = {
+      ...programs[0],
+      id: 941,
+      name: "別ネットワークの番組",
+      networkId: service.networkId + 1,
+      serviceId: service.serviceId,
+      startAt,
+    };
+    setup({ programs: [own, other], services: [service], recordingSchedules: [] });
+    expect(await screen.findByText("自局の番組")).toBeTruthy();
+    expect(screen.queryByText("別ネットワークの番組")).toBeNull();
+  });
+
   it("名前の無い番組は出さない", async () => {
     const service = sampleServices[0];
     const unnamed: Program[] = [

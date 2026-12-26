@@ -53,7 +53,10 @@ export default function ProgramTable(props: Props) {
   );
 
   const services = props.services.filter((service) =>
-    programs.some((program) => program.serviceId === service.serviceId),
+    programs.some(
+      (program) =>
+        program.networkId === service.networkId && program.serviceId === service.serviceId,
+    ),
   );
 
   const now = props.currentEpochMs;
@@ -139,7 +142,11 @@ export default function ProgramTable(props: Props) {
 
           {services.map((service, index) =>
             programs
-              .filter((program) => program.serviceId === service.serviceId)
+              .filter(
+                (program) =>
+                  program.networkId === service.networkId &&
+                  program.serviceId === service.serviceId,
+              )
               .flatMap((program) => {
                 // 分の行に丸める。丸めた結果が表の範囲の外なら描かない (行を足してしまうため)。
                 const rawStart = Math.round((program.startAt - fromMs) / MINUTE_MS);
